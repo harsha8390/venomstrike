@@ -1,0 +1,23 @@
+name: Live Paper Trader
+
+on:
+  schedule:
+    # 03:55 UTC = 09:25 IST, Mon-Fri (runs 5h 55m until 15:20 IST)
+    - cron: '55 3 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run 3-Index Paper Trader
+        env:
+          TZ: Asia/Kolkata
+          UPSTOX_TOKEN: ${{ secrets.UPSTOX_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python3 -u paper_trade.py
