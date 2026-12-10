@@ -527,9 +527,9 @@ def main():
         if now.time() > dt.time(15, 22):
             print("Market closed for today. Exiting.")
             break
-        secs = (5 - (now.minute % 5)) * 60 - now.second + 5
+        secs = (3 - (now.minute % 3)) * 60 - now.second + 5
         if secs <= 0:
-            secs += 300
+            secs += 180
         time_mod.sleep(secs)
         try:
             for ts, o, h, l, c in fetch_5m_candles(token, NIFTY_KEY, days_back=2):
