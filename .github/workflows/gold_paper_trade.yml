@@ -1,0 +1,25 @@
+name: MCX Gold 1H Trend Watcher
+
+on:
+  schedule:
+    # Runs at :01 past every hour from 09:01 to 23:01 IST (03:31 to 17:31 UTC), Mon-Fri
+    - cron: '31 3-17 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  gold_watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check MCX Gold 1H Donchian(20)
+        env:
+          TZ: Asia/Kolkata
+          UPSTOX_TOKEN: ${{ secrets.UPSTOX_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -u gold_paper_trade.py
