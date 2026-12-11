@@ -2,14 +2,14 @@ name: MCX Gold 1H Trend Watcher
 
 on:
   schedule:
-    # Runs at :01 past every hour from 09:01 to 23:01 IST (03:31 to 17:31 UTC), Mon-Fri
-    - cron: '31 3-17 * * 1-5'
+    # Starts at 17:25 IST (11:55 UTC), Mon-Fri, runs ~5h 45m until 23:10 IST
+    - cron: '55 11 * * 1-5'
   workflow_dispatch:
 
 jobs:
   gold_watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,4 +22,4 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 -u gold_paper_trade.py
+        run: python3 -u gold_paper_trade.py --loop

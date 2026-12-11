@@ -11,6 +11,7 @@ import gzip
 import json
 import os
 import sys
+import time as time_mod
 import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
@@ -139,39 +140,27 @@ def find_atm_option(opts: list[dict], spot: float, opt_type: str) -> dict | None
     return matches[0] if matches else None
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--test-run", action="store_true", help="Replay and print status without sending alerts")
-    args = ap.parse_args()
-
-    token = load_token()
-    fut, opts = fetch_mcx_goldm()
+def eval_once(token: str, fut: dict, opts: list[dict], send_alerts: bool = True) -> tuple[dt.datetime, dict | None, float]:
     bars = fetch_1h_bars(token, fut["instrument_key"], days_back=25)
     print(f"Loaded {len(bars)} 1H bars for {fut['trading_symbol']} ({bars[0][0]} -> {bars[-1][0]})")
-
     if len(bars) < 60:
-        print("Not enough 1H bars yet.")
-        return
+        return (dt.datetime.now(IST).replace(tzinfo=None), None, 0.0)
 
-    ema50 = None
-    atr1h = None
-    prev_c = None
+    ema50 = atr1h = prev_c = None
     highs, lows = [], []
     pos = None
     latest_event = None
     last_bar_ts = bars[-1][0]
+    last_close = bars[-1][4]
 
     for hk, o, h, l, c in bars:
         tr = (h - l) if prev_c is None else max(h - l, abs(h - prev_c), abs(l - prev_c))
         atr1h = tr if atr1h is None else ((1.0 / 14.0) * tr + (13.0 / 14.0) * atr1h)
         ema50 = c if ema50 is None else ((2.0 / 51.0) * c + (49.0 / 51.0) * ema50)
         prev_c = c
-
         don_hi = max(highs[-20:]) if len(highs) >= 20 else None
         don_lo = min(lows[-20:]) if len(lows) >= 20 else None
-        highs.append(h)
-        lows.append(l)
-
+        highs.append(h); lows.append(l)
         if don_hi is None:
             continue
 
@@ -181,15 +170,13 @@ def main():
                 pnl_pts = (o - pos["ent"]) if is_l else (pos["ent"] - o)
                 if hk == last_bar_ts:
                     latest_event = ("EXIT", pos, o, pnl_pts, "gap_sl")
-                pos = None
-                continue
+                pos = None; continue
             pos["ext"] = max(pos["ext"], h) if is_l else min(pos["ext"], l)
             if (is_l and l <= pos["sl"]) or (not is_l and h >= pos["sl"]):
                 pnl_pts = (pos["sl"] - pos["ent"]) if is_l else (pos["ent"] - pos["sl"])
                 if hk == last_bar_ts:
                     latest_event = ("EXIT", pos, pos["sl"], pnl_pts, "trail_sl")
-                pos = None
-                continue
+                pos = None; continue
             tr_sl = (pos["ext"] - 2.5 * atr1h) if is_l else (pos["ext"] + 2.5 * atr1h)
             pos["sl"] = max(pos["sl"], tr_sl) if is_l else min(pos["sl"], tr_sl)
             continue
@@ -203,35 +190,74 @@ def main():
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, "donchian_breakdown")
 
-    print(f"Latest closed 1H bar: {last_bar_ts} | Open position: {pos} | Event on latest bar: {latest_event}")
-    if args.test_run or latest_event is None:
+    print(f"Latest closed 1H bar: {last_bar_ts} | Open position: {pos} | Event: {latest_event}")
+    if send_alerts and latest_event is not None:
+        act, p_info, px, pnl_pts, reason = latest_event
+        ltp, bid, ask = fetch_quote(token, fut["instrument_key"])
+        opt_con = find_atm_option(opts, px, p_info["opt"])
+        opt_line = ""
+        if opt_con:
+            oltp, obid, oask = fetch_quote(token, opt_con["instrument_key"])
+            opt_line = f"\nOption to Buy: {opt_con['trading_symbol']} | LTP={oltp} Bid/Ask={obid}/{oask}"
+        if act == "ENTRY":
+            title = f"[GOLD {act}] {fut['trading_symbol']} ({p_info['dir'].upper()})"
+            body = f"1H Close: {last_bar_ts}\nGOLDM: {px:.1f} (Live LTP={ltp})\nTrail SL: {p_info['sl']:.1f} (1.5x ATR1H SL / 2.5x ATR1H trail){opt_line}"
+        else:
+            title = f"[GOLD {act}] {fut['trading_symbol']} ({reason})"
+            body = f"1H Bar: {last_bar_ts}\nExit: {px:.1f} | Pts: {pnl_pts:+.1f} (2 lots GOLDM=Rs{pnl_pts*20:+,.0f}, 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}){opt_line}"
+        print(f"{title}\n{body}")
+        notify(title, body)
+    return (last_bar_ts, pos, last_close)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--test-run", action="store_true", help="Replay and print status without sending alerts")
+    ap.add_argument("--loop", action="store_true", help="Run hourly watcher loop up to 23:10 IST / 345 mins")
+    args = ap.parse_args()
+
+    token = load_token()
+    fut, opts = fetch_mcx_goldm()
+    last_bar_ts, pos, last_c = eval_once(token, fut, opts, send_alerts=not args.test_run)
+
+    if args.test_run or not args.loop:
         return
 
-    act, p_info, px, pnl_pts, reason = latest_event
-    ltp, bid, ask = fetch_quote(token, fut["instrument_key"])
-    opt_con = find_atm_option(opts, px, p_info["opt"])
-    opt_line = ""
-    if opt_con:
-        oltp, obid, oask = fetch_quote(token, opt_con["instrument_key"])
-        opt_line = f"\nOption Alt: {opt_con['trading_symbol']} | LTP={oltp} Bid/Ask={obid}/{oask}"
+    start_mono = time_mod.monotonic()
+    last_hb = start_mono
+    pos_txt = f"{pos['dir'].upper()} @ {pos['ent']:.1f} (SL {pos['sl']:.1f})" if pos else "None"
+    notify(
+        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started",
+        f"Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
+        f"Last 1H ({last_bar_ts.strftime('%H:%M')}): {last_c:.1f}\nOpen: {pos_txt}",
+    )
 
-    if act == "ENTRY":
-        title = f"[GOLD {act}] {fut['trading_symbol']} ({p_info['dir'].upper()})"
-        body = (
-            f"1H Close: {last_bar_ts}\n"
-            f"GOLDM Spot/Fut: {px:.1f} (Live LTP={ltp})\n"
-            f"Trail SL: {p_info['sl']:.1f} (1.5x ATR1H SL / 2.5x ATR1H trail)"
-            f"{opt_line}"
-        )
-    else:
-        title = f"[GOLD {act}] {fut['trading_symbol']} ({reason})"
-        body = (
-            f"1H Bar: {last_bar_ts}\n"
-            f"Exit: {px:.1f} | Pts: {pnl_pts:+.1f} (2 lots GOLDM=Rs{pnl_pts*20:+,.0f}, 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f})"
-            f"{opt_line}"
-        )
-    print(f"{title}\n{body}")
-    notify(title, body)
+    seen_bar = last_bar_ts
+    while True:
+        now = dt.datetime.now(IST)
+        if now.time() >= dt.time(23, 10) or (time_mod.monotonic() - start_mono) >= 345 * 60:
+            notify(
+                f"[GOLD CLOSED] {fut['trading_symbol']} Watcher Done",
+                f"Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nFinished cleanly.",
+            )
+            break
+        secs = (60 - now.minute) * 60 - now.second + 30
+        if secs <= 0:
+            secs += 3600
+        time_mod.sleep(min(secs, 5400))
+        try:
+            cur_ts, pos, last_c = eval_once(token, fut, opts, send_alerts=True)
+            if cur_ts > seen_bar:
+                seen_bar = cur_ts
+            if (time_mod.monotonic() - last_hb) >= 5400:
+                last_hb = time_mod.monotonic()
+                pos_txt = f"{pos['dir'].upper()} @ {pos['ent']:.1f} (SL {pos['sl']:.1f})" if pos else "None"
+                notify(
+                    f"[GOLD HEARTBEAT] {fut['trading_symbol']}",
+                    f"Time: {dt.datetime.now(IST).strftime('%H:%M IST')} | Last 1H: {last_c:.1f}\nOpen: {pos_txt}",
+                )
+        except Exception as e:
+            print(f"[WARN] Gold poll error: {e}")
 
 
 if __name__ == "__main__":
