@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Check MCX Gold 1H Donchian(10 & 20)
+      - name: Check MCX Gold 1H Donchian(10 & 20) + 15m PDH/Pivot
         env:
           TZ: Asia/Kolkata
           UPSTOX_TOKEN: ${{ secrets.UPSTOX_TOKEN }}
