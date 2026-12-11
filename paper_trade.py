@@ -460,6 +460,237 @@ class Index1015Bb15Engine:
                        "spot_tp1": f"{(c + t1_pts) if direction == 'long' else (c - t1_pts):.1f} (+1.5x ATR15 runner)"})
 
 
+class MarketLabEngine:
+    """Pure-Python causal engine for market-lab strategies (CPR breakout, Opening drive, NR7+ORB, BOS, Order block)."""
+    def __init__(self, tag: str, rule: str, tf_min: int, exit_mode: str = "trail", step: int = 50, lot_size: int = 65):
+        self.tag = tag
+        self.rule = rule
+        self.tf_min = tf_min
+        self.exit_mode = exit_mode
+        self.step = step
+        self.lot_size = lot_size
+
+        self.cur_bar = None
+        self.bars: list[tuple[dt.datetime, float, float, float, float]] = []
+        self.atr: Optional[float] = None
+        self.prev_c: Optional[float] = None
+        self.low3: list[float] = []
+        self.high3: list[float] = []
+
+        # Daily / CPR / NR7 state
+        self.cur_day: Optional[dt.date] = None
+        self.day_o = self.day_h = self.day_l = self.day_c = None
+        self.daily_ranges: list[float] = []
+        self.is_nr7 = False
+        self.cpr_top: Optional[float] = None
+        self.cpr_bot: Optional[float] = None
+        self.or15_h: Optional[float] = None
+        self.or15_l: Optional[float] = None
+        self.day_bar_idx = 0
+
+        # Swing / BOS / Order-block state
+        self.swh: Optional[float] = None
+        self.swl: Optional[float] = None
+        self.ob_long: Optional[tuple[float, float, int]] = None   # (hi, lo, born_idx)
+        self.ob_short: Optional[tuple[float, float, int]] = None  # (hi, lo, born_idx)
+
+        self.traded_today = False
+        self.pos: Optional[dict] = None
+
+    def new_day(self):
+        if self.day_h is not None and self.day_l is not None and self.day_c is not None:
+            rng = self.day_h - self.day_l
+            self.daily_ranges.append(rng)
+            if len(self.daily_ranges) >= 7:
+                self.is_nr7 = rng <= min(self.daily_ranges[-7:])
+            pp = (self.day_h + self.day_l + self.day_c) / 3.0
+            bc = (self.day_h + self.day_l) / 2.0
+            tc = 2.0 * pp - bc
+            self.cpr_top = max(tc, bc)
+            self.cpr_bot = min(tc, bc)
+        self.cur_bar = None
+        self.day_o = self.day_h = self.day_l = self.day_c = None
+        self.or15_h = self.or15_l = None
+        self.day_bar_idx = 0
+        self.ob_long = self.ob_short = None
+        self.traded_today = False
+        self.pos = None
+
+    def _on_tf_bar(self, ts: dt.datetime, o: float, h: float, l: float, c: float) -> Optional[tuple[str, float]]:
+        tr = (h - l) if self.prev_c is None else max(h - l, abs(h - self.prev_c), abs(l - self.prev_c))
+        self.atr = tr if self.atr is None else ((1.0 / 14.0) * tr + (13.0 / 14.0) * self.atr)
+        prev_c_val = self.prev_c
+        self.prev_c = c
+        self.bars.append((ts, o, h, l, c))
+        self.low3.append(l)
+        self.high3.append(h)
+        if len(self.low3) > 3:
+            self.low3.pop(0)
+            self.high3.pop(0)
+
+        i = len(self.bars) - 1
+        if i >= 4:
+            p = i - 2
+            if self.bars[p][2] == max(x[2] for x in self.bars[p - 2 : i + 1]):
+                self.swh = self.bars[p][2]
+            if self.bars[p][3] == min(x[3] for x in self.bars[p - 2 : i + 1]):
+                self.swl = self.bars[p][3]
+
+        if self.day_bar_idx == 0:
+            self.or15_h, self.or15_l = h, l
+        k_idx = self.day_bar_idx
+        self.day_bar_idx += 1
+
+        if self.atr is None or self.atr <= 0 or prev_c_val is None or i < 3:
+            return None
+
+        atr = self.atr
+        rng = h - l
+        body = abs(c - o)
+        low3 = min(self.low3)
+        high3 = max(self.high3)
+
+        if self.rule == "cpr_breakout":
+            if self.cpr_top is None or self.cpr_bot is None or c <= 0:
+                return None
+            narrow = (self.cpr_top - self.cpr_bot) / c < 0.004
+            if not narrow:
+                return None
+            if c > self.cpr_top and prev_c_val <= self.cpr_top:
+                return ("long", min(self.cpr_bot, low3) - 0.1 * atr)
+            if c < self.cpr_bot and prev_c_val >= self.cpr_bot:
+                return ("short", max(self.cpr_top, high3) + 0.1 * atr)
+
+        elif self.rule == "open_drive":
+            if k_idx == 0 and rng > atr and body > 0.7 * rng:
+                gap = (o / prev_c_val - 1.0) * 100.0
+                if c > o and gap > -0.2:
+                    return ("long", l)
+                if c < o and gap < 0.2:
+                    return ("short", h)
+
+        elif self.rule == "nr7_orb":
+            if not self.is_nr7 or self.or15_h is None or self.or15_l is None or k_idx == 0:
+                return None
+            mid = 0.5 * (self.or15_h + self.or15_l)
+            if c > self.or15_h and prev_c_val <= self.or15_h:
+                return ("long", mid)
+            if c < self.or15_l and prev_c_val >= self.or15_l:
+                return ("short", mid)
+
+        elif self.rule == "bos":
+            if self.swh is not None and rng > 0 and body > 0.6 * rng:
+                if c > self.swh and prev_c_val <= self.swh and self.swl is not None:
+                    return ("long", self.swl - 0.1 * atr)
+                if self.swl is not None and c < self.swl and prev_c_val >= self.swl:
+                    return ("short", self.swh + 0.1 * atr)
+
+        elif self.rule == "order_block":
+            # Expire stale zones (>30 bars or closed through)
+            if self.ob_long is not None and (i - self.ob_long[2] > 30 or c < self.ob_long[1]):
+                self.ob_long = None
+            if self.ob_short is not None and (i - self.ob_short[2] > 30 or c > self.ob_short[0]):
+                self.ob_short = None
+
+            bos_l = self.swh is not None and rng > 0 and body > 0.6 * rng and c > self.swh and prev_c_val <= self.swh
+            bos_s = self.swl is not None and rng > 0 and body > 0.6 * rng and c < self.swl and prev_c_val >= self.swl
+            if bos_l:
+                for j in range(i - 1, max(i - 12, -1), -1):
+                    if self.bars[j][0].date() == ts.date() and self.bars[j][4] < self.bars[j][1]:
+                        self.ob_long = (self.bars[j][2], self.bars[j][3], i)
+                        break
+            elif bos_s:
+                for j in range(i - 1, max(i - 12, -1), -1):
+                    if self.bars[j][0].date() == ts.date() and self.bars[j][4] > self.bars[j][1]:
+                        self.ob_short = (self.bars[j][2], self.bars[j][3], i)
+                        break
+            elif self.ob_long is not None and l <= self.ob_long[0] and c > self.ob_long[0]:
+                sl = self.ob_long[1] - 0.1 * atr
+                self.ob_long = None
+                return ("long", sl)
+            elif self.ob_short is not None and h >= self.ob_short[1] and c < self.ob_short[1]:
+                sl = self.ob_short[0] + 0.1 * atr
+                self.ob_short = None
+                return ("short", sl)
+
+        return None
+
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool, token: str, contracts: list[dict]):
+        mins = ts.hour * 60 + ts.minute - (9 * 60 + 15)
+        if mins < 0:
+            return
+        self.day_o = o if self.day_o is None else self.day_o
+        self.day_h = h if self.day_h is None else max(self.day_h, h)
+        self.day_l = l if self.day_l is None else min(self.day_l, l)
+        self.day_c = c
+
+        # Update open position on 5m bar
+        if live and self.pos is not None:
+            p = self.pos
+            is_l = p["dir"] == "long"
+            p["ext"] = max(p["ext"], h) if is_l else min(p["ext"], l)
+            hit_sl = (is_l and l <= p["sl"]) or (not is_l and h >= p["sl"])
+            hit_eod = ts.time() >= dt.time(15, 15)
+            if hit_sl or hit_eod:
+                reason = "eod" if hit_eod else ("be_or_trail" if p["be_hit"] else "sl")
+                ltp, bid, ask = fetch_quote(token, p["key"])
+                pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
+                pnl_real = (bid - p["entry_ask"]) * self.lot_size
+                print(f"[PAPER EXIT] {ts} {self.tag} {p['symbol']} ({reason}) | LTP={ltp} Bid={bid} | PnL_Real=Rs{pnl_real:.0f}")
+                log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                           "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                           "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                           "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+                self.pos = None
+                return
+
+            if self.exit_mode == "trail" and self.atr:
+                if not p["be_hit"] and ((is_l and h >= p["ent"] + p["r"]) or (not is_l and l <= p["ent"] - p["r"])):
+                    p["be_hit"] = True
+                    p["sl"] = max(p["sl"], p["ent"]) if is_l else min(p["sl"], p["ent"])
+                if p["be_hit"]:
+                    tr_sl = (p["ext"] - 2.5 * self.atr) if is_l else (p["ext"] + 2.5 * self.atr)
+                    p["sl"] = max(p["sl"], tr_sl) if is_l else min(p["sl"], tr_sl)
+
+        if mins % self.tf_min == 0 or self.cur_bar is None:
+            self.cur_bar = [ts, o, h, l, c]
+        else:
+            self.cur_bar[2] = max(self.cur_bar[2], h)
+            self.cur_bar[3] = min(self.cur_bar[3], l)
+            self.cur_bar[4] = c
+
+        if mins % self.tf_min != (self.tf_min - 5):
+            return
+
+        sig = self._on_tf_bar(*self.cur_bar)
+        if not live or sig is None or self.traded_today or self.pos is not None:
+            return
+        if not (dt.time(9, 25) <= ts.time() <= dt.time(14, 30)):
+            return
+
+        direction, sl = sig
+        r = (c - sl) if direction == "long" else (sl - c)
+        if self.atr is None or r <= 0.1 * self.atr:
+            return
+
+        opt = "CE" if direction == "long" else "PE"
+        con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+        if con:
+            ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+            sym_pfx = self.tag.split("_")[0].upper()
+            sym = f"{sym_pfx}{con['expiry']}{int(con['strike_price'])}{opt}"
+            self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
+                        "ent": c, "sl": sl, "r": r, "ext": h if direction == "long" else l,
+                        "be_hit": False, "entry_ltp": ltp, "entry_ask": ask}
+            self.traded_today = True
+            tp_desc = f"BE @ +1R ({r:.0f}pts) / Trail 2.5x ATR" if self.exit_mode == "trail" else "EOD 15:15 IST"
+            print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} SL={sl:.1f} ({tp_desc})")
+            log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
+                       "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                       "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
+                       "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": tp_desc})
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-warmup", action="store_true", help="Verify Upstox 5m warmup + contract + quote lookup and exit")
@@ -482,6 +713,16 @@ def main():
     eng = Ifvg50ptEngine()
     sx_eng = Index1015Bb15Engine("sensex_1015_otm3_bb15", step=100, sl_pts=100.0, bb_min=100.0, bb_max=250.0, alloc_pct=0.20, starting_cash=100000.0)
     fn_eng = Index1015Bb15Engine("finnifty_1015_otm3_bb15", step=50, sl_pts=40.0, bb_min=40.0, bb_max=100.0, alloc_pct=0.20, starting_cash=300000.0)
+    ml_nifty_engines = [
+        MarketLabEngine("nifty_1h_cpr_trail", "cpr_breakout", tf_min=60, exit_mode="trail", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_open_drive", "open_drive", tf_min=15, exit_mode="trail", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="trail", step=50, lot_size=65),
+    ]
+    ml_sensex_engines = [
+        MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_open_drive", "open_drive", tf_min=15, exit_mode="trail", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
+    ]
     today = dt.date.today()
 
     def _warmup(engine, c_list, c_cons):
@@ -496,8 +737,12 @@ def main():
     _warmup(eng, candles, contracts)
     _warmup(sx_eng, sx_candles, sx_contracts)
     _warmup(fn_eng, fn_candles, fn_contracts)
+    for me in ml_nifty_engines:
+        _warmup(me, candles, contracts)
+    for me in ml_sensex_engines:
+        _warmup(me, sx_candles, sx_contracts)
 
-    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f}")
+    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +6 MarketLab engines")
     if args.test_warmup:
         for nm, c_list, c_cons, step, off in [
             ("NIFTY", candles, contracts, 50, 0),
@@ -516,9 +761,13 @@ def main():
     for ts, o, h, l, c in candles:
         if ts.date() == today:
             eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+            for me in ml_nifty_engines:
+                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
     for ts, o, h, l, c in sx_candles:
         if ts.date() == today:
             sx_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+            for me in ml_sensex_engines:
+                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
     for ts, o, h, l, c in fn_candles:
         if ts.date() == today:
             fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
@@ -550,11 +799,15 @@ def main():
                 if ts.date() == today and ts not in seen_ts:
                     seen_ts.add(ts)
                     eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                    for me in ml_nifty_engines:
+                        me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
                     seen_sx.add(ts)
                     sx_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+                    for me in ml_sensex_engines:
+                        me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
