@@ -288,6 +288,100 @@ def run_15m_level_replay(
     return (last_bar_ts, pos, last_close, latest_event)
 
 
+def run_15m_bos_replay(
+    bars_15m: list[tuple[dt.datetime, float, float, float, float]]
+) -> tuple[dt.datetime, dict | None, float, tuple | None]:
+    """15m BOS continuation inside PDH/PDL break with Swing SL and 2R fixed target."""
+    atr15 = prev_c = None
+    cur_day = None
+    day_h = day_l = None
+    pdh = pdl = None
+    swh = swl = None
+    k_day = 0
+    pos = None
+    latest_event = None
+    last_bar_ts = bars_15m[-1][0]
+    last_close = bars_15m[-1][4]
+
+    for idx, (ts, o, h, l, c) in enumerate(bars_15m):
+        if cur_day != ts.date():
+            if day_h is not None and day_l is not None:
+                pdh, pdl = day_h, day_l
+            cur_day = ts.date()
+            day_h, day_l = h, l
+            k_day = 0
+            if pos is not None:
+                is_l = pos["dir"] == "long"
+                pnl_pts = (o - pos["ent"]) if is_l else (pos["ent"] - o)
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, o, pnl_pts, "eod_roll")
+                pos = None
+        else:
+            day_h = max(day_h, h)
+            day_l = min(day_l, l)
+
+        tr = (h - l) if prev_c is None else max(h - l, abs(h - prev_c), abs(l - prev_c))
+        atr15 = tr if atr15 is None else ((1.0 / 14.0) * tr + (13.0 / 14.0) * atr15)
+
+        if idx >= 4:
+            p = idx - 2
+            if bars_15m[p][2] == max(x[2] for x in bars_15m[p - 2 : idx + 1]):
+                swh = bars_15m[p][2]
+            if bars_15m[p][3] == min(x[3] for x in bars_15m[p - 2 : idx + 1]):
+                swl = bars_15m[p][3]
+
+        if pos is not None:
+            is_l = pos["dir"] == "long"
+            if (is_l and o <= pos["sl"]) or (not is_l and o >= pos["sl"]):
+                pnl_pts = (o - pos["ent"]) if is_l else (pos["ent"] - o)
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, o, pnl_pts, "gap_sl")
+                pos = None
+            elif (is_l and l <= pos["sl"]) or (not is_l and h >= pos["sl"]):
+                pnl_pts = (pos["sl"] - pos["ent"]) if is_l else (pos["ent"] - pos["sl"])
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, pos["sl"], pnl_pts, "sl")
+                pos = None
+            elif (is_l and h >= pos["tp"]) or (not is_l and l <= pos["tp"]):
+                pnl_pts = (pos["tp"] - pos["ent"]) if is_l else (pos["ent"] - pos["tp"])
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, pos["tp"], pnl_pts, "target_2r")
+                pos = None
+            elif ts.time() >= dt.time(23, 0):
+                pnl_pts = (c - pos["ent"]) if is_l else (pos["ent"] - c)
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, c, pnl_pts, "eod")
+                pos = None
+            prev_c = c; k_day += 1
+            continue
+
+        rng = h - l
+        body = abs(c - o)
+        if (
+            pdh is not None and pdl is not None and prev_c is not None and atr15 is not None
+            and swh is not None and swl is not None and k_day > 0 and rng > 0 and body > 0.6 * rng
+            and ts.time() < dt.time(22, 45)
+        ):
+            if c > pdh and c > swh and prev_c <= swh:
+                sl = swl - 0.1 * atr15
+                r = c - sl
+                if r > 0.1 * atr15:
+                    pos = {"dir": "long", "opt": "CE", "ent": c, "sl": sl, "tp": c + 2.0 * r, "ts": ts}
+                    if ts == last_bar_ts:
+                        latest_event = ("ENTRY", pos, c, 0.0, "bos_pdh_2r")
+            elif c < pdl and c < swl and prev_c >= swl:
+                sl = swh + 0.1 * atr15
+                r = sl - c
+                if r > 0.1 * atr15:
+                    pos = {"dir": "short", "opt": "PE", "ent": c, "sl": sl, "tp": c - 2.0 * r, "ts": ts}
+                    if ts == last_bar_ts:
+                        latest_event = ("ENTRY", pos, c, 0.0, "bos_pdl_2r")
+
+        prev_c = c; k_day += 1
+
+    return (last_bar_ts, pos, last_close, latest_event)
+
+
 def fmt_positions(positions: dict[str, dict | None]) -> str:
     parts = []
     for tag, pos in positions.items():
@@ -317,7 +411,12 @@ def _dispatch_alerts(
                 opt_cache[opt_type] = ""
         opt_line = opt_cache[opt_type]
         if act == "ENTRY":
-            sl_desc = "1.5x ATR1H SL / 2.5x ATR1H trail" if tf_label == "1H" else "low3/high3 +- 0.2x ATR15 / EOD 23:10"
+            if tf_label == "1H":
+                sl_desc = "1.5x ATR1H SL / 2.5x ATR1H trail"
+            elif "tp" in p_info:
+                sl_desc = f"Target: {p_info['tp']:.1f} (2R) | EOD 23:10"
+            else:
+                sl_desc = "low3/high3 +- 0.2x ATR15 / EOD 23:10"
             title = f"[GOLD {act}][{tag}] {fut['trading_symbol']} ({p_info['dir'].upper()})"
             body = f"{tf_label} Close: {bar_ts}\nGOLDM: {px:.1f} (Live LTP={ltp})\nSL: {p_info['sl']:.1f} ({sl_desc}){opt_line}"
         else:
@@ -362,6 +461,12 @@ def eval_once(
         if ev is not None:
             events_15m.append((tag, ev))
 
+    _, pos_bos, _, ev_bos = run_15m_bos_replay(bars_15m)
+    positions["BOS15"] = pos_bos
+    print(f"[BOS15] 15m {last_15m_ts} | Open: {pos_bos} | Event: {ev_bos}")
+    if ev_bos is not None:
+        events_15m.append(("BOS15", ev_bos))
+
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
             _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h)
@@ -386,7 +491,7 @@ def main():
     start_mono = time_mod.monotonic()
     last_hb = start_mono
     notify(
-        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started (DON10+DON20 + PDH15+PIV15)",
+        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started (DON10+DON20 + PDH15+PIV15+BOS15)",
         f"Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
         f"Last 15m ({seen_15m.strftime('%H:%M')}): {last_c:.1f}\nOpen: {fmt_positions(positions)}",
     )
