@@ -521,29 +521,55 @@ def main():
         if ts.date() == today:
             fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
 
-    print("Live 5m paper-trading loop active (NIFTY + SENSEX + FINNIFTY, 09:15-15:20 IST).")
+    print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY, 09:15-15:20 IST).")
+    last_hb = time_mod.monotonic()
+    notify(
+        "[ALIVE] Live Paper Trader Started",
+        f"Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
+        f"Spots: NIFTY={candles[-1][4]:.1f} | SENSEX={sx_candles[-1][4]:.1f} | FINNIFTY={fn_candles[-1][4]:.1f}\n"
+        f"NIFTY Zones={len(eng.zones)} | Polling every 3m until 15:22 IST.",
+    )
     while True:
         now = dt.datetime.now()
         if now.time() > dt.time(15, 22):
             print("Market closed for today. Exiting.")
+            notify(
+                "[CLOSED] Paper Trader Done for Today",
+                f"Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
+            )
             break
         secs = (3 - (now.minute % 3)) * 60 - now.second + 5
         if secs <= 0:
             secs += 180
         time_mod.sleep(secs)
         try:
-            for ts, o, h, l, c in fetch_5m_candles(token, NIFTY_KEY, days_back=2):
+            nf_list = fetch_5m_candles(token, NIFTY_KEY, days_back=2)
+            for ts, o, h, l, c in nf_list:
                 if ts.date() == today and ts not in seen_ts:
                     seen_ts.add(ts)
                     eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
-            for ts, o, h, l, c in fetch_5m_candles(token, SENSEX_KEY, days_back=2):
+            sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
+            for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
                     seen_sx.add(ts)
                     sx_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
-            for ts, o, h, l, c in fetch_5m_candles(token, FINNIFTY_KEY, days_back=2):
+            fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
+            for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
                     seen_fn.add(ts)
                     fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
+
+            if (time_mod.monotonic() - last_hb) >= 5400:  # 90 minutes
+                last_hb = time_mod.monotonic()
+                nf_p = eng.pos["symbol"] if eng.pos else "None"
+                sx_p = sx_eng.pos["symbol"] if sx_eng.pos else "None"
+                fn_p = fn_eng.pos["symbol"] if fn_eng.pos else "None"
+                notify(
+                    "[HEARTBEAT] Paper Trader Running",
+                    f"Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
+                    f"Spots: NIFTY={nf_list[-1][4]:.1f} | SENSEX={sx_list[-1][4]:.1f} | FINNIFTY={fn_list[-1][4]:.1f}\n"
+                    f"Open: NIFTY={nf_p} | SENSEX={sx_p} | FINNIFTY={fn_p}",
+                )
         except Exception as e:
             print(f"[WARN] Poll error: {e}")
 
