@@ -150,19 +150,27 @@ def log_trade(row: dict) -> None:
     act = row.get("action", "")
     sym = row.get("symbol", "")
     strat = row.get("strategy", "")
+    side = row.get("side", "")
     pnl = row.get("pnl_realistic", "")
     lots = row.get("lots", "")
     spot_sl = row.get("spot_sl", "")
     spot_tp1 = row.get("spot_tp1", "")
+    if act == "ENTRY":
+        icon = "🟢" if side == "CE" else "🔴"
+    elif act == "PARTIAL":
+        icon = "⚡"
+    else:
+        icon = "✅" if (pnl != "" and float(pnl) > 0) else "❌"
     lines = [
-        f"Time: {row.get('timestamp','')}",
-        f"Spot: {row.get('spot')} | Opt LTP: {row.get('ltp')} | Bid/Ask: {row.get('bid')}/{row.get('ask')}",
+        f"{icon} {act} {sym} ({strat})",
+        f"🕒 Time: {row.get('timestamp','')}",
+        f"💰 Spot: {row.get('spot')} | LTP: {row.get('ltp')} | Bid/Ask: {row.get('bid')}/{row.get('ask')}",
     ]
     if lots:
-        lines.append(f"Lots: {lots}")
+        lines.append(f"📦 Lots: {lots}")
     if spot_sl or spot_tp1:
-        lines.append(f"Spot SL: {spot_sl} | Spot TP1: {spot_tp1}")
-    lines.append(f"Reason: {row.get('reason')}" + (f" | PnL: Rs {pnl}" if pnl != "" else ""))
+        lines.append(f"🛑 SL: {spot_sl} | 🎯 Target: {spot_tp1}")
+    lines.append(f"📝 Reason: {row.get('reason')}" + (f" | 💵 PnL: Rs {pnl}" if pnl != "" else ""))
     notify(f"[{act}] {sym} ({strat})", "\n".join(lines))
 
 
@@ -775,9 +783,9 @@ def main():
     last_hb = time_mod.monotonic()
     notify(
         "[ALIVE] Live Paper Trader Started",
-        f"Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
-        f"Spots: NIFTY={candles[-1][4]:.1f} | SENSEX={sx_candles[-1][4]:.1f} | FINNIFTY={fn_candles[-1][4]:.1f}\n"
-        f"NIFTY Zones={len(eng.zones)} | Polling every 3m until 15:22 IST.",
+        f"✅ Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
+        f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FINNIFTY: {fn_candles[-1][4]:.1f}\n"
+        f"🧠 Active: 8 engines (3 existing + 5 MarketLab) | 3m polling until 15:22 IST.",
     )
     while True:
         now = dt.datetime.now()
@@ -785,7 +793,7 @@ def main():
             print("Market closed for today. Exiting.")
             notify(
                 "[CLOSED] Paper Trader Done for Today",
-                f"Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
+                f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
             )
             break
         secs = (3 - (now.minute % 3)) * 60 - now.second + 5
@@ -815,14 +823,21 @@ def main():
 
             if (time_mod.monotonic() - last_hb) >= 5400:  # 90 minutes
                 last_hb = time_mod.monotonic()
-                nf_p = eng.pos["symbol"] if eng.pos else "None"
-                sx_p = sx_eng.pos["symbol"] if sx_eng.pos else "None"
-                fn_p = fn_eng.pos["symbol"] if fn_eng.pos else "None"
+                all_open = [
+                    f"{t}: {e.pos['symbol']}"
+                    for t, e in [("NIFTY_IFVG", eng), ("SENSEX_1015", sx_eng), ("FIN_1015", fn_eng)]
+                    + [(m.tag, m) for m in ml_nifty_engines + ml_sensex_engines]
+                    if e.pos
+                ]
+                open_txt = "\n  • ".join(all_open) if all_open else "None"
                 notify(
                     "[HEARTBEAT] Paper Trader Running",
-                    f"Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
-                    f"Spots: NIFTY={nf_list[-1][4]:.1f} | SENSEX={sx_list[-1][4]:.1f} | FINNIFTY={fn_list[-1][4]:.1f}\n"
-                    f"Open: NIFTY={nf_p} | SENSEX={sx_p} | FINNIFTY={fn_p}",
+                    f"💓 Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
+                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FINNIFTY: {fn_list[-1][4]:.1f}\n"
+                    f"📌 Open:\n  • {open_txt}" if all_open else
+                    f"💓 Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
+                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FINNIFTY: {fn_list[-1][4]:.1f}\n"
+                    f"📌 Open: None",
                 )
         except Exception as e:
             print(f"[WARN] Poll error: {e}")

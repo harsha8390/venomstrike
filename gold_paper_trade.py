@@ -383,17 +383,46 @@ def run_15m_bos_replay(
 
 
 def fmt_positions(positions: dict[str, dict | None]) -> str:
-    parts = []
+    lines = []
     for tag, pos in positions.items():
         if pos:
-            parts.append(f"{tag}: {pos['dir'].upper()} @ {pos['ent']:.1f} (SL {pos['sl']:.1f})")
+            icon = "🟢" if pos["dir"] == "long" else "🔴"
+            lines.append(f"  {icon} {tag}: {pos['opt']} @ {pos['ent']:.1f} | SL {pos['sl']:.1f}")
         else:
-            parts.append(f"{tag}: None")
-    return " | ".join(parts)
+            lines.append(f"  ⚪ {tag}: None")
+    return "\n".join(lines)
+
+
+def _build_conviction_notes(
+    tag: str, p_info: dict, bar_ts: dt.datetime, tf_label: str, positions: dict[str, dict | None]
+) -> str:
+    notes = []
+    don10 = positions.get("DON10")
+    if tf_label == "15m":
+        if bar_ts.hour >= 18:
+            notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
+        else:
+            notes.append("🔥 PRIME WINDOW: Pre-18:00 IST breakout (2yr PF 1.76-1.99).")
+
+        if don10 is None:
+            notes.append("⚠️ CAUTION: DON10 is flat (no 1H breakout yet — PIV15 drops from PF 1.79 to 1.14 when DON10 is flat).")
+        elif don10["dir"] == p_info["dir"]:
+            notes.append("✅ HIGH CONVICTION: Aligned with open DON10 1H trend (PF 1.79).")
+        else:
+            notes.append("⚠️ CAUTION: Counter to open DON10 1H position.")
+    else:
+        notes.append("✅ 1H Trend Signal (2yr PF 1.51-1.80, holds multi-day with 2.5x ATR trail).")
+    return "\n".join(notes)
 
 
 def _dispatch_alerts(
-    token: str, fut: dict, opts: list[dict], bar_ts: dt.datetime, tf_label: str, events: list[tuple[str, tuple]]
+    token: str,
+    fut: dict,
+    opts: list[dict],
+    bar_ts: dt.datetime,
+    tf_label: str,
+    events: list[tuple[str, tuple]],
+    positions: dict[str, dict | None],
 ) -> None:
     if not events:
         return
@@ -406,22 +435,42 @@ def _dispatch_alerts(
             opt_con = find_atm_option(opts, px, opt_type)
             if opt_con:
                 oltp, obid, oask = fetch_quote(token, opt_con["instrument_key"])
-                opt_cache[opt_type] = f"\nOption to Buy: {opt_con['trading_symbol']} | LTP={oltp} Bid/Ask={obid}/{oask}"
+                lot_cost = (oask if oask > 0 else oltp) * 10.0
+                opt_cache[opt_type] = (
+                    f"📊 Option: {opt_con['trading_symbol']}\n"
+                    f"   LTP: {oltp} | Bid/Ask: {obid}/{oask} (~Rs {lot_cost:,.0f}/lot)"
+                )
             else:
                 opt_cache[opt_type] = ""
         opt_line = opt_cache[opt_type]
         if act == "ENTRY":
+            dir_emoji = "🟢" if opt_type == "CE" else "🔴"
+            risk_pts = abs(px - p_info["sl"])
             if tf_label == "1H":
-                sl_desc = "1.5x ATR1H SL / 2.5x ATR1H trail"
+                tgt_line = "🎯 Exit: 2.5x ATR1H Trailing SL (multi-day)"
             elif "tp" in p_info:
-                sl_desc = f"Target: {p_info['tp']:.1f} (2R) | EOD 23:10"
+                tgt_line = f"🎯 Target: {p_info['tp']:.1f} (2R) | or 23:10 EOD"
             else:
-                sl_desc = "low3/high3 +- 0.2x ATR15 / EOD 23:10"
-            title = f"[GOLD {act}][{tag}] {fut['trading_symbol']} ({p_info['dir'].upper()})"
-            body = f"{tf_label} Close: {bar_ts}\nGOLDM: {px:.1f} (Live LTP={ltp})\nSL: {p_info['sl']:.1f} ({sl_desc}){opt_line}"
+                tgt_line = "🎯 Exit: 23:10 IST EOD (no fixed cap)"
+            notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions)
+            title = f"[GOLD ENTRY][{tag}] {fut['trading_symbol']} ({opt_type})"
+            body = (
+                f"{dir_emoji} BUY {opt_type} ({p_info['dir'].upper()}) | {tf_label} Close: {bar_ts.strftime('%Y-%m-%d %H:%M')}\n"
+                f"💰 GOLDM: {px:.1f} (Live LTP: {ltp})\n"
+                f"🛑 SL: {p_info['sl']:.1f} (Risk: {risk_pts:.0f} pts)\n"
+                f"{tgt_line}\n"
+                f"{opt_line}\n"
+                f"🧠 Setup Check:\n{notes}"
+            )
         else:
-            title = f"[GOLD {act}][{tag}] {fut['trading_symbol']} ({reason})"
-            body = f"{tf_label} Bar: {bar_ts}\nExit: {px:.1f} | Pts: {pnl_pts:+.1f} (2 lots GOLDM=Rs{pnl_pts*20:+,.0f}, 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}){opt_line}"
+            res_emoji = "✅" if pnl_pts > 0 else "❌"
+            title = f"[GOLD EXIT][{tag}] {fut['trading_symbol']} ({reason})"
+            body = (
+                f"{res_emoji} EXIT ({reason}) | {tf_label} Bar: {bar_ts.strftime('%Y-%m-%d %H:%M')}\n"
+                f"💰 Exit: {px:.1f} | Move: {pnl_pts:+.1f} pts\n"
+                f"💵 Est. Futures Eq: 2 lots GOLDM=Rs{pnl_pts*20:+,.0f} | 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}\n"
+                f"{opt_line}"
+            )
         print(f"{title}\n{body}")
         notify(title, body)
 
@@ -469,9 +518,9 @@ def eval_once(
 
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
-            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h)
+            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions)
         if last_seen_15m is None or last_15m_ts > last_seen_15m:
-            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m)
+            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m, positions)
     return (last_1h_ts, last_15m_ts, positions, last_close)
 
 
@@ -491,9 +540,10 @@ def main():
     start_mono = time_mod.monotonic()
     last_hb = start_mono
     notify(
-        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started (DON10+DON20 + PDH15+PIV15+BOS15)",
-        f"Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
-        f"Last 15m ({seen_15m.strftime('%H:%M')}): {last_c:.1f}\nOpen: {fmt_positions(positions)}",
+        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started",
+        f"✅ Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
+        f"💰 Last 15m ({seen_15m.strftime('%H:%M')}): {last_c:.1f}\n"
+        f"📌 Open Positions:\n{fmt_positions(positions)}",
     )
 
     while True:
@@ -501,7 +551,7 @@ def main():
         if now.time() >= dt.time(23, 10) or (time_mod.monotonic() - start_mono) >= 345 * 60:
             notify(
                 f"[GOLD CLOSED] {fut['trading_symbol']} Watcher Done",
-                f"Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nFinished cleanly.",
+                f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nSession finished cleanly.",
             )
             break
         secs = (15 - (now.minute % 15)) * 60 - now.second + 30
@@ -520,7 +570,8 @@ def main():
                 last_hb = time_mod.monotonic()
                 notify(
                     f"[GOLD HEARTBEAT] {fut['trading_symbol']}",
-                    f"Time: {dt.datetime.now(IST).strftime('%H:%M IST')} | Last 15m: {last_c:.1f}\nOpen: {fmt_positions(positions)}",
+                    f"💓 Time: {dt.datetime.now(IST).strftime('%H:%M IST')} | Last 15m: {last_c:.1f}\n"
+                    f"📌 Open Positions:\n{fmt_positions(positions)}",
                 )
         except Exception as e:
             print(f"[WARN] Gold poll error: {e}")
