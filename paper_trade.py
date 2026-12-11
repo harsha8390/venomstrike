@@ -720,7 +720,6 @@ def main():
     ]
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
-        MarketLabEngine("sensex_15m_open_drive", "open_drive", tf_min=15, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
     ]
     today = dt.date.today()
@@ -742,7 +741,7 @@ def main():
     for me in ml_sensex_engines:
         _warmup(me, sx_candles, sx_contracts)
 
-    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +6 MarketLab engines")
+    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +5 MarketLab engines")
     if args.test_warmup:
         for nm, c_list, c_cons, step, off in [
             ("NIFTY", candles, contracts, 50, 0),
