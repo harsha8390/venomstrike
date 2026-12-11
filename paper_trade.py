@@ -56,7 +56,9 @@ def fetch_5m_candles(token: str, instrument_key: str = NIFTY_KEY, days_back: int
     for row in hist + intra:
         ts = dt.datetime.fromisoformat(row[0])
         seen[ts] = (ts, float(row[1]), float(row[2]), float(row[3]), float(row[4]))
-    return [seen[k] for k in sorted(seen)]
+    now_ist = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    cur_5m_start = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
+    return [seen[k] for k in sorted(seen) if k < cur_5m_start]
 
 
 def fetch_contracts(token: str, instrument_key: str = NIFTY_KEY) -> list[dict]:
