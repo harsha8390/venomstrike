@@ -459,10 +459,13 @@ def _dispatch_alerts(
             else:
                 opt_cache[opt_type] = ("N/A", 0.0, 0.0, 0.0, 0.0)
         osym, oltp, obid, oask, opt_ref_px = opt_cache[opt_type]
-        if act == "ENTRY":
+        if act in ("ENTRY", "REENTRY"):
             dir_emoji = "🟢" if opt_type == "CE" else "🔴"
             risk_pts = abs(px - p_info["sl"])
-            if tf_label == "1H":
+            if act == "REENTRY":
+                style = "🔥 HIGH-VOL CONTINUATION RE-ENTRY (Aligned with open 1H trend)"
+                spot_tgt_txt = "2.5x ATR1H Trail"
+            elif tf_label == "1H":
                 style = "🚀 TREND RUNNER (Multi-day 2.5x ATR1H trail)"
                 spot_tgt_txt = "2.5x ATR1H Trail"
             elif "tp" in p_info:
@@ -475,12 +478,20 @@ def _dispatch_alerts(
             opt_sl_str = f"~{max(1.0, round(opt_ref_px - risk_pts * 0.50, 1))}" if opt_ref_px > 0 else "—"
             opt_tp_str = (
                 f"~{round(opt_ref_px + abs(p_info['tp'] - px) * 0.50, 1)}"
-                if (opt_ref_px > 0 and "tp" in p_info)
+                if (opt_ref_px > 0 and "tp" in p_info and act == "ENTRY")
                 else spot_tgt_txt
             )
             lot_cost = opt_ref_px * 10.0
-            notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions, vol_ratio=vol_ratio)
-            title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
+            if act == "REENTRY":
+                vr = vol_ratio if vol_ratio is not None else 0.0
+                notes = (
+                    f"🔥 HIGH-VOL 15m BREAKOUT: {vr:.2f}x avg volume (>=1.5x) + fresh 2H break.\n"
+                    f"✅ Aligned with open {tag} 1H trend (started {p_info['ts'].strftime('%d-%b %H:%M')}) — 115d WR 48.4%, PF 1.17."
+                )
+                title = f"[GOLD RE-ENTRY][{tag}] {osym} ({opt_type})"
+            else:
+                notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions, vol_ratio=vol_ratio)
+                title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
             body = (
                 f"{dir_emoji} BUY {opt_type}  |  {osym}\n"
                 f"{style}\n\n"
@@ -511,6 +522,7 @@ def eval_once(
     send_alerts: bool = True,
     last_seen_1h: dt.datetime | None = None,
     last_seen_15m: dt.datetime | None = None,
+    reentry_sent: set[tuple[str, dt.datetime]] | None = None,
 ) -> tuple[dt.datetime, dt.datetime, dict[str, dict | None], float]:
     vol_ratios: dict[str, float] = {}
     bars_1h, bars_15m = fetch_bars(token, fut["instrument_key"], days_back=25, vol_out=vol_ratios)
@@ -546,6 +558,21 @@ def eval_once(
     if ev_bos is not None:
         events_15m.append(("BOS15", ev_bos))
 
+    if len(bars_15m) >= 9 and vol_ratios.get("15m", 0.0) >= 1.5:
+        ts15, o15, _, _, c15 = bars_15m[-1]
+        hi8 = max(x[2] for x in bars_15m[-9:-1])
+        lo8 = min(x[3] for x in bars_15m[-9:-1])
+        for tag, _ in STRATEGIES:
+            dpos = positions.get(tag)
+            if dpos is None or ts15 <= dpos["ts"] + dt.timedelta(hours=1):
+                continue
+            if reentry_sent is not None and (tag, dpos["ts"]) in reentry_sent:
+                continue
+            if (dpos["dir"] == 1 and c15 > hi8 and c15 > o15) or (dpos["dir"] == -1 and c15 < lo8 and c15 < o15):
+                if reentry_sent is not None:
+                    reentry_sent.add((tag, dpos["ts"]))
+                events_15m.append((tag, ("REENTRY", dpos, c15, 0.0, "high_vol_reentry")))
+
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
             _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions, vol_ratio=vol_ratios.get("1H"))
@@ -562,7 +589,10 @@ def main():
 
     token = load_token()
     fut, opts = fetch_mcx_goldm()
-    seen_1h, seen_15m, positions, last_c = eval_once(token, fut, opts, send_alerts=not args.test_run)
+    reentry_sent: set[tuple[str, dt.datetime]] = set()
+    seen_1h, seen_15m, positions, last_c = eval_once(
+        token, fut, opts, send_alerts=not args.test_run, reentry_sent=reentry_sent
+    )
 
     if args.test_run or not args.loop:
         return
@@ -590,7 +620,13 @@ def main():
         time_mod.sleep(min(secs, 1800))
         try:
             cur_1h, cur_15m, positions, last_c = eval_once(
-                token, fut, opts, send_alerts=True, last_seen_1h=seen_1h, last_seen_15m=seen_15m
+                token,
+                fut,
+                opts,
+                send_alerts=True,
+                last_seen_1h=seen_1h,
+                last_seen_15m=seen_15m,
+                reentry_sent=reentry_sent,
             )
             if cur_1h > seen_1h:
                 seen_1h = cur_1h
