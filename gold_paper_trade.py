@@ -89,7 +89,7 @@ def fetch_mcx_goldm() -> tuple[dict, list[dict]]:
 
 
 def fetch_bars(
-    token: str, instrument_key: str, days_back: int = 25
+    token: str, instrument_key: str, days_back: int = 25, vol_out: dict[str, float] | None = None
 ) -> tuple[list[tuple[dt.datetime, float, float, float, float]], list[tuple[dt.datetime, float, float, float, float]]]:
     today = dt.datetime.now(IST).date()
     start = today - dt.timedelta(days=days_back)
@@ -99,28 +99,38 @@ def fetch_bars(
     seen = {}
     for row in hist + intra:
         ts = dt.datetime.fromisoformat(row[0]).astimezone(IST).replace(tzinfo=None)
-        seen[ts] = (float(row[1]), float(row[2]), float(row[3]), float(row[4]))
+        vol = float(row[5]) if len(row) > 5 else 0.0
+        seen[ts] = (float(row[1]), float(row[2]), float(row[3]), float(row[4]), vol)
 
     now_ist = dt.datetime.now(IST).replace(tzinfo=None)
     now_1h_floor = now_ist.replace(minute=0, second=0, microsecond=0)
     now_15m_floor = now_ist.replace(minute=(now_ist.minute // 15) * 15, second=0, microsecond=0)
 
     hourly, b15 = {}, {}
+    hourly_v, b15_v = {}, {}
     for ts in sorted(seen):
-        o, h, l, c = seen[ts]
-        for bucket_map, key in (
-            (hourly, ts.replace(minute=0, second=0, microsecond=0)),
-            (b15, ts.replace(minute=(ts.minute // 15) * 15, second=0, microsecond=0)),
+        o, h, l, c, v = seen[ts]
+        for bucket_map, vol_map, key in (
+            (hourly, hourly_v, ts.replace(minute=0, second=0, microsecond=0)),
+            (b15, b15_v, ts.replace(minute=(ts.minute // 15) * 15, second=0, microsecond=0)),
         ):
             if key not in bucket_map:
                 bucket_map[key] = [o, h, l, c]
+                vol_map[key] = v
             else:
                 bucket_map[key][1] = max(bucket_map[key][1], h)
                 bucket_map[key][2] = min(bucket_map[key][2], l)
                 bucket_map[key][3] = c
+                vol_map[key] += v
 
     bars_1h = [(k, *hourly[k]) for k in sorted(hourly) if k < now_1h_floor]
     bars_15m = [(k, *b15[k]) for k in sorted(b15) if k < now_15m_floor]
+    if vol_out is not None:
+        for lbl, b_list, v_map in (("1H", bars_1h, hourly_v), ("15m", bars_15m, b15_v)):
+            if len(b_list) >= 11:
+                avg_v = sum(v_map[x[0]] for x in b_list[-11:-1]) / 10.0
+                if avg_v > 0:
+                    vol_out[lbl] = v_map[b_list[-1][0]] / avg_v
     return bars_1h, bars_15m
 
 
@@ -394,7 +404,7 @@ def fmt_positions(positions: dict[str, dict | None]) -> str:
 
 
 def _build_conviction_notes(
-    tag: str, p_info: dict, bar_ts: dt.datetime, tf_label: str, positions: dict[str, dict | None]
+    tag: str, p_info: dict, bar_ts: dt.datetime, tf_label: str, positions: dict[str, dict | None], vol_ratio: float | None = None
 ) -> str:
     notes = []
     don10 = positions.get("DON10")
@@ -411,7 +421,15 @@ def _build_conviction_notes(
         else:
             notes.append("⚠️ CAUTION: Counter to open DON10 1H position.")
     else:
+        if 14 <= bar_ts.hour <= 16:
+            notes.append("⚠️ PRE-US ENTRY (14:00-16:00 IST): Expect US-open spike/bounce around 18:00-19:00; size 1 lot.")
         notes.append("✅ 1H Trend Signal (2yr PF 1.51-1.80, holds multi-day with 2.5x ATR trail).")
+
+    if vol_ratio is not None:
+        if vol_ratio >= 1.2:
+            notes.append(f"🔥 HIGH-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (>=1.2x — strong participation).")
+        else:
+            notes.append(f"⚠️ LOW-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (<1.2x — higher snap-back bounce risk; size 1 lot).")
     return "\n".join(notes)
 
 
@@ -423,6 +441,7 @@ def _dispatch_alerts(
     tf_label: str,
     events: list[tuple[str, tuple]],
     positions: dict[str, dict | None],
+    vol_ratio: float | None = None,
 ) -> None:
     if not events:
         return
@@ -460,7 +479,7 @@ def _dispatch_alerts(
                 else spot_tgt_txt
             )
             lot_cost = opt_ref_px * 10.0
-            notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions)
+            notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions, vol_ratio=vol_ratio)
             title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
             body = (
                 f"{dir_emoji} BUY {opt_type}  |  {osym}\n"
@@ -493,8 +512,9 @@ def eval_once(
     last_seen_1h: dt.datetime | None = None,
     last_seen_15m: dt.datetime | None = None,
 ) -> tuple[dt.datetime, dt.datetime, dict[str, dict | None], float]:
-    bars_1h, bars_15m = fetch_bars(token, fut["instrument_key"], days_back=25)
-    print(f"Loaded {len(bars_1h)} 1H & {len(bars_15m)} 15m bars for {fut['trading_symbol']} (1H -> {bars_1h[-1][0]}, 15m -> {bars_15m[-1][0]})")
+    vol_ratios: dict[str, float] = {}
+    bars_1h, bars_15m = fetch_bars(token, fut["instrument_key"], days_back=25, vol_out=vol_ratios)
+    print(f"Loaded {len(bars_1h)} 1H & {len(bars_15m)} 15m bars for {fut['trading_symbol']} (1H -> {bars_1h[-1][0]}, 15m -> {bars_15m[-1][0]}, VolRatio 1H={vol_ratios.get('1H', 0):.2f}x 15m={vol_ratios.get('15m', 0):.2f}x)")
     if len(bars_1h) < 60 or len(bars_15m) < 60:
         now_t = dt.datetime.now(IST).replace(tzinfo=None)
         return (now_t, now_t, {}, 0.0)
@@ -528,9 +548,9 @@ def eval_once(
 
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
-            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions)
+            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions, vol_ratio=vol_ratios.get("1H"))
         if last_seen_15m is None or last_15m_ts > last_seen_15m:
-            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m, positions)
+            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m, positions, vol_ratio=vol_ratios.get("15m"))
     return (last_1h_ts, last_15m_ts, positions, last_close)
 
 
