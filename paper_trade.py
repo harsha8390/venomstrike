@@ -170,6 +170,25 @@ def log_trade(row: dict) -> None:
         lines.append(f"📦 Lots: {lots}")
     if spot_sl or spot_tp1:
         lines.append(f"🛑 SL: {spot_sl} | 🎯 Target: {spot_tp1}")
+    if act == "ENTRY":
+        try:
+            spot_f = float(row.get("spot") or 0.0)
+            opt_f = float(row.get("ask") or row.get("ltp") or 0.0)
+            delta = 0.35 if "otm3" in strat else 0.50
+            if spot_f > 0 and opt_f > 0 and spot_sl:
+                sl_f = float(str(spot_sl).split()[0])
+                opt_sl = max(1.0, round(opt_f - abs(spot_f - sl_f) * delta, 1))
+                opt_line = f"⚡ Approx Opt SL: ~{opt_sl}"
+                if spot_tp1:
+                    try:
+                        tp_f = float(str(spot_tp1).split()[0])
+                        opt_tp = round(opt_f + abs(tp_f - spot_f) * delta, 1)
+                        opt_line += f" | Approx Opt Tgt: ~{opt_tp}"
+                    except ValueError:
+                        pass
+                lines.append(f"{opt_line} (delta ~{delta:.2f})")
+        except Exception:
+            pass
     lines.append(f"📝 Reason: {row.get('reason')}" + (f" | 💵 PnL: Rs {pnl}" if pnl != "" else ""))
     notify(f"[{act}] {sym} ({strat})", "\n".join(lines))
 

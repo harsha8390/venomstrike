@@ -427,7 +427,7 @@ def _dispatch_alerts(
     if not events:
         return
     ltp, _, _ = fetch_quote(token, fut["instrument_key"])
-    opt_cache: dict[str, str] = {}
+    opt_cache: dict[str, tuple[str, float]] = {}
     for tag, latest_event in events:
         act, p_info, px, pnl_pts, reason = latest_event
         opt_type = p_info["opt"]
@@ -435,14 +435,16 @@ def _dispatch_alerts(
             opt_con = find_atm_option(opts, px, opt_type)
             if opt_con:
                 oltp, obid, oask = fetch_quote(token, opt_con["instrument_key"])
-                lot_cost = (oask if oask > 0 else oltp) * 10.0
+                ref_px = oask if oask > 0 else oltp
+                lot_cost = ref_px * 10.0
                 opt_cache[opt_type] = (
                     f"📊 Option: {opt_con['trading_symbol']}\n"
-                    f"   LTP: {oltp} | Bid/Ask: {obid}/{oask} (~Rs {lot_cost:,.0f}/lot)"
+                    f"   LTP: {oltp} | Bid/Ask: {obid}/{oask} (~Rs {lot_cost:,.0f}/lot)",
+                    ref_px,
                 )
             else:
-                opt_cache[opt_type] = ""
-        opt_line = opt_cache[opt_type]
+                opt_cache[opt_type] = ("", 0.0)
+        opt_line, opt_ref_px = opt_cache[opt_type]
         if act == "ENTRY":
             dir_emoji = "🟢" if opt_type == "CE" else "🔴"
             risk_pts = abs(px - p_info["sl"])
@@ -452,6 +454,14 @@ def _dispatch_alerts(
                 tgt_line = f"🎯 Target: {p_info['tp']:.1f} (2R) | or 23:10 EOD"
             else:
                 tgt_line = "🎯 Exit: 23:10 IST EOD (no fixed cap)"
+            approx_line = ""
+            if opt_ref_px > 0:
+                opt_sl = max(1.0, round(opt_ref_px - risk_pts * 0.50, 1))
+                approx_line = f"⚡ Approx Opt SL: ~{opt_sl}"
+                if "tp" in p_info:
+                    opt_tp = round(opt_ref_px + abs(p_info["tp"] - px) * 0.50, 1)
+                    approx_line += f" | Approx Opt Tgt: ~{opt_tp}"
+                approx_line += " (ATM ~0.50 delta)\n"
             notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions)
             title = f"[GOLD ENTRY][{tag}] {fut['trading_symbol']} ({opt_type})"
             body = (
@@ -460,6 +470,7 @@ def _dispatch_alerts(
                 f"🛑 SL: {p_info['sl']:.1f} (Risk: {risk_pts:.0f} pts)\n"
                 f"{tgt_line}\n"
                 f"{opt_line}\n"
+                f"{approx_line}"
                 f"🧠 Setup Check:\n{notes}"
             )
         else:
