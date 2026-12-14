@@ -2,14 +2,14 @@ name: Live Paper Trader
 
 on:
   schedule:
-    # 03:55 UTC = 09:25 IST, Mon-Fri (runs 5h 55m until 15:20 IST)
-    - cron: '55 3 * * 1-5'
+    # 03:50 UTC = 09:20 IST, Mon-Fri (runs ~5h 57m until 15:17 IST, safely within 360m limit)
+    - cron: '50 3 * * 1-5'
   workflow_dispatch:
 
 jobs:
   trade:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

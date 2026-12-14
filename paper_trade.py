@@ -887,7 +887,7 @@ def main():
     )
     while True:
         now = dt.datetime.now()
-        if now.time() > dt.time(15, 22):
+        if now.time() > dt.time(15, 16):
             print("Market closed for today. Exiting.")
             notify(
                 "[CLOSED] Paper Trader Done for Today",
