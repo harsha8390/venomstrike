@@ -426,8 +426,10 @@ def _build_conviction_notes(
         notes.append("✅ 1H Trend Signal (2yr PF 1.51-1.80, holds multi-day with 2.5x ATR trail).")
 
     if vol_ratio is not None:
-        if vol_ratio >= 1.2:
-            notes.append(f"🔥 HIGH-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (>=1.2x — strong participation).")
+        if vol_ratio >= 1.5:
+            notes.append(f"🔥 STRONG-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (>=1.5x — strong participation).")
+        elif vol_ratio >= 1.2:
+            notes.append(f"✅ HIGH-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (1.2x-1.5x — good participation).")
         else:
             notes.append(f"⚠️ LOW-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (<1.2x — higher snap-back bounce risk; size 1 lot).")
     return "\n".join(notes)
@@ -484,11 +486,12 @@ def _dispatch_alerts(
             lot_cost = opt_ref_px * 10.0
             if act == "REENTRY":
                 vr = vol_ratio if vol_ratio is not None else 0.0
+                tier_lbl = "1.5x+" if reason == "1.5x" else "1.2x+"
                 notes = (
-                    f"🔥 HIGH-VOL 15m BREAKOUT: {vr:.2f}x avg volume (>=1.5x) + fresh 2H break.\n"
-                    f"✅ Aligned with open {tag} 1H trend (started {p_info['ts'].strftime('%d-%b %H:%M')}) — 115d WR 48.4%, PF 1.17."
+                    f"🔥 HIGH-VOL 15m BREAKOUT ({tier_lbl}): {vr:.2f}x avg volume + fresh 2H break.\n"
+                    f"✅ Aligned with open {tag} 1H trend (started {p_info['ts'].strftime('%d-%b %H:%M')})."
                 )
-                title = f"[GOLD RE-ENTRY][{tag}] {osym} ({opt_type})"
+                title = f"[GOLD RE-ENTRY {tier_lbl}][{tag}] {osym} ({opt_type})"
             else:
                 notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions, vol_ratio=vol_ratio)
                 title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
@@ -522,7 +525,7 @@ def eval_once(
     send_alerts: bool = True,
     last_seen_1h: dt.datetime | None = None,
     last_seen_15m: dt.datetime | None = None,
-    reentry_sent: set[tuple[str, dt.datetime]] | None = None,
+    reentry_sent: set[tuple[str, dt.datetime, str]] | None = None,
 ) -> tuple[dt.datetime, dt.datetime, dict[str, dict | None], float]:
     vol_ratios: dict[str, float] = {}
     bars_1h, bars_15m = fetch_bars(token, fut["instrument_key"], days_back=25, vol_out=vol_ratios)
@@ -558,20 +561,24 @@ def eval_once(
     if ev_bos is not None:
         events_15m.append(("BOS15", ev_bos))
 
-    if len(bars_15m) >= 9 and vol_ratios.get("15m", 0.0) >= 1.5:
+    vr15 = vol_ratios.get("15m", 0.0)
+    if len(bars_15m) >= 9 and vr15 >= 1.2:
         ts15, o15, _, _, c15 = bars_15m[-1]
         hi8 = max(x[2] for x in bars_15m[-9:-1])
         lo8 = min(x[3] for x in bars_15m[-9:-1])
+        tier = "1.5x" if vr15 >= 1.5 else "1.2x"
         for tag, _ in STRATEGIES:
             dpos = positions.get(tag)
             if dpos is None or ts15 <= dpos["ts"] + dt.timedelta(hours=1):
                 continue
-            if reentry_sent is not None and (tag, dpos["ts"]) in reentry_sent:
+            if reentry_sent is not None and (tag, dpos["ts"], tier) in reentry_sent:
                 continue
             if (dpos["dir"] == 1 and c15 > hi8 and c15 > o15) or (dpos["dir"] == -1 and c15 < lo8 and c15 < o15):
                 if reentry_sent is not None:
-                    reentry_sent.add((tag, dpos["ts"]))
-                events_15m.append((tag, ("REENTRY", dpos, c15, 0.0, "high_vol_reentry")))
+                    reentry_sent.add((tag, dpos["ts"], tier))
+                    if tier == "1.5x":
+                        reentry_sent.add((tag, dpos["ts"], "1.2x"))
+                events_15m.append((tag, ("REENTRY", dpos, c15, 0.0, tier)))
 
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
@@ -589,7 +596,7 @@ def main():
 
     token = load_token()
     fut, opts = fetch_mcx_goldm()
-    reentry_sent: set[tuple[str, dt.datetime]] = set()
+    reentry_sent: set[tuple[str, dt.datetime, str]] = set()
     seen_1h, seen_15m, positions, last_c = eval_once(
         token, fut, opts, send_alerts=not args.test_run, reentry_sent=reentry_sent
     )
