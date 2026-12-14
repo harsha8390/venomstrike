@@ -136,6 +136,16 @@ def notify(title: str, body: str) -> None:
             print(f"[WARN] Email alert failed: {e}")
 
 
+def _strategy_style(strat: str) -> str:
+    if "ifvg" in strat:
+        return "⚡ QUICK SCALP (+50pt fixed target)"
+    if "1015" in strat:
+        return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
+    if "order_block" in strat:
+        return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
+    return "🚀 TREND RUNNER (BE @ +1R + 2.5x ATR trail)"
+
+
 def log_trade(row: dict) -> None:
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
     exists = os.path.exists(LEDGER)
@@ -155,41 +165,52 @@ def log_trade(row: dict) -> None:
     lots = row.get("lots", "")
     spot_sl = row.get("spot_sl", "")
     spot_tp1 = row.get("spot_tp1", "")
+    ts_str = str(row.get("timestamp", ""))[:19].replace("T", " ")
+
     if act == "ENTRY":
         icon = "🟢" if side == "CE" else "🔴"
-    elif act == "PARTIAL":
-        icon = "⚡"
-    else:
-        icon = "✅" if (pnl != "" and float(pnl) > 0) else "❌"
-    lines = [
-        f"{icon} {act} {sym} ({strat})",
-        f"🕒 Time: {row.get('timestamp','')}",
-        f"💰 Spot: {row.get('spot')} | LTP: {row.get('ltp')} | Bid/Ask: {row.get('bid')}/{row.get('ask')}",
-    ]
-    if lots:
-        lines.append(f"📦 Lots: {lots}")
-    if spot_sl or spot_tp1:
-        lines.append(f"🛑 SL: {spot_sl} | 🎯 Target: {spot_tp1}")
-    if act == "ENTRY":
+        spot_f = float(row.get("spot") or 0.0)
+        ask_f = float(row.get("ask") or row.get("ltp") or 0.0)
+        ltp_f = float(row.get("ltp") or 0.0)
+        bid_f = float(row.get("bid") or 0.0)
+        delta = 0.35 if "otm3" in strat else 0.50
+
+        opt_sl_str, opt_tp_str = "—", "Trailing / EOD"
         try:
-            spot_f = float(row.get("spot") or 0.0)
-            opt_f = float(row.get("ask") or row.get("ltp") or 0.0)
-            delta = 0.35 if "otm3" in strat else 0.50
-            if spot_f > 0 and opt_f > 0 and spot_sl:
+            if spot_f > 0 and ask_f > 0 and spot_sl:
                 sl_f = float(str(spot_sl).split()[0])
-                opt_sl = max(1.0, round(opt_f - abs(spot_f - sl_f) * delta, 1))
-                opt_line = f"⚡ Approx Opt SL: ~{opt_sl}"
-                if spot_tp1:
-                    try:
-                        tp_f = float(str(spot_tp1).split()[0])
-                        opt_tp = round(opt_f + abs(tp_f - spot_f) * delta, 1)
-                        opt_line += f" | Approx Opt Tgt: ~{opt_tp}"
-                    except ValueError:
-                        pass
-                lines.append(f"{opt_line} (delta ~{delta:.2f})")
+                opt_sl_str = f"~{max(1.0, round(ask_f - abs(spot_f - sl_f) * delta, 1))}"
+            if spot_f > 0 and ask_f > 0 and spot_tp1:
+                tp_f = float(str(spot_tp1).split()[0])
+                opt_tp_str = f"~{round(ask_f + abs(tp_f - spot_f) * delta, 1)}"
         except Exception:
             pass
-    lines.append(f"📝 Reason: {row.get('reason')}" + (f" | 💵 PnL: Rs {pnl}" if pnl != "" else ""))
+
+        lines = [
+            f"{icon} BUY {side}  |  {sym}",
+            _strategy_style(strat),
+            "",
+            f"💵 Opt Ask: {ask_f}   (LTP: {ltp_f} | Bid/Ask: {bid_f}/{ask_f})",
+            f"📦 Size: {lots or '1 lot'}",
+            "",
+            f"🎯 Opt Target: {opt_tp_str}   (Spot: {spot_tp1 or 'Trail/EOD'})",
+            f"🛑 Opt SL:     {opt_sl_str}   (Spot: {spot_sl})  [delta ~{delta:.2f}]",
+            "",
+            f"📊 Spot Now: {spot_f}  |  🕒 {ts_str}",
+            f"📝 Strategy: {strat}",
+        ]
+    else:
+        icon = "⚡" if act == "PARTIAL" else ("✅" if (pnl != "" and float(pnl) > 0) else "❌")
+        lines = [
+            f"{icon} {act}  |  {sym}  ({row.get('reason', '')})",
+            "",
+            f"💵 Opt Bid: {row.get('bid')}   (LTP: {row.get('ltp')})",
+            f"💵 PnL: Rs {pnl}" if pnl != "" else "",
+            "",
+            f"📊 Spot: {row.get('spot')}  |  🕒 {ts_str}",
+            f"📝 Strategy: {strat}",
+        ]
+        lines = [x for x in lines if x != "" or lines.count("") <= 2]
     notify(f"[{act}] {sym} ({strat})", "\n".join(lines))
 
 

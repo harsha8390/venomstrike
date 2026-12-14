@@ -427,7 +427,7 @@ def _dispatch_alerts(
     if not events:
         return
     ltp, _, _ = fetch_quote(token, fut["instrument_key"])
-    opt_cache: dict[str, tuple[str, float]] = {}
+    opt_cache: dict[str, tuple[str, float, float, float, float]] = {}
     for tag, latest_event in events:
         act, p_info, px, pnl_pts, reason = latest_event
         opt_type = p_info["opt"]
@@ -436,51 +436,50 @@ def _dispatch_alerts(
             if opt_con:
                 oltp, obid, oask = fetch_quote(token, opt_con["instrument_key"])
                 ref_px = oask if oask > 0 else oltp
-                lot_cost = ref_px * 10.0
-                opt_cache[opt_type] = (
-                    f"📊 Option: {opt_con['trading_symbol']}\n"
-                    f"   LTP: {oltp} | Bid/Ask: {obid}/{oask} (~Rs {lot_cost:,.0f}/lot)",
-                    ref_px,
-                )
+                opt_cache[opt_type] = (opt_con["trading_symbol"], oltp, obid, oask, ref_px)
             else:
-                opt_cache[opt_type] = ("", 0.0)
-        opt_line, opt_ref_px = opt_cache[opt_type]
+                opt_cache[opt_type] = ("N/A", 0.0, 0.0, 0.0, 0.0)
+        osym, oltp, obid, oask, opt_ref_px = opt_cache[opt_type]
         if act == "ENTRY":
             dir_emoji = "🟢" if opt_type == "CE" else "🔴"
             risk_pts = abs(px - p_info["sl"])
             if tf_label == "1H":
-                tgt_line = "🎯 Exit: 2.5x ATR1H Trailing SL (multi-day)"
+                style = "🚀 TREND RUNNER (Multi-day 2.5x ATR1H trail)"
+                spot_tgt_txt = "2.5x ATR1H Trail"
             elif "tp" in p_info:
-                tgt_line = f"🎯 Target: {p_info['tp']:.1f} (2R) | or 23:10 EOD"
+                style = "⚡ QUICK 2R TARGET (+ 23:10 EOD)"
+                spot_tgt_txt = f"{p_info['tp']:.1f} (2R)"
             else:
-                tgt_line = "🎯 Exit: 23:10 IST EOD (no fixed cap)"
-            approx_line = ""
-            if opt_ref_px > 0:
-                opt_sl = max(1.0, round(opt_ref_px - risk_pts * 0.50, 1))
-                approx_line = f"⚡ Approx Opt SL: ~{opt_sl}"
-                if "tp" in p_info:
-                    opt_tp = round(opt_ref_px + abs(p_info["tp"] - px) * 0.50, 1)
-                    approx_line += f" | Approx Opt Tgt: ~{opt_tp}"
-                approx_line += " (ATM ~0.50 delta)\n"
+                style = "⏳ EOD SWING HOLD (Exit @ 23:10 IST)"
+                spot_tgt_txt = "23:10 IST EOD"
+
+            opt_sl_str = f"~{max(1.0, round(opt_ref_px - risk_pts * 0.50, 1))}" if opt_ref_px > 0 else "—"
+            opt_tp_str = (
+                f"~{round(opt_ref_px + abs(p_info['tp'] - px) * 0.50, 1)}"
+                if (opt_ref_px > 0 and "tp" in p_info)
+                else spot_tgt_txt
+            )
+            lot_cost = opt_ref_px * 10.0
             notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions)
-            title = f"[GOLD ENTRY][{tag}] {fut['trading_symbol']} ({opt_type})"
+            title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
             body = (
-                f"{dir_emoji} BUY {opt_type} ({p_info['dir'].upper()}) | {tf_label} Close: {bar_ts.strftime('%Y-%m-%d %H:%M')}\n"
-                f"💰 GOLDM: {px:.1f} (Live LTP: {ltp})\n"
-                f"🛑 SL: {p_info['sl']:.1f} (Risk: {risk_pts:.0f} pts)\n"
-                f"{tgt_line}\n"
-                f"{opt_line}\n"
-                f"{approx_line}"
+                f"{dir_emoji} BUY {opt_type}  |  {osym}\n"
+                f"{style}\n\n"
+                f"💵 Opt Ask: {oask}   (LTP: {oltp} | Bid/Ask: {obid}/{oask})\n"
+                f"📦 ~Rs {lot_cost:,.0f} / lot (GOLDM 100g)\n\n"
+                f"🎯 Opt Target: {opt_tp_str}   (GOLDM: {spot_tgt_txt})\n"
+                f"🛑 Opt SL:     {opt_sl_str}   (GOLDM: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts)\n\n"
+                f"📊 GOLDM Now: {ltp} ({tf_label} Close: {px:.1f})  |  🕒 {bar_ts.strftime('%H:%M')}\n\n"
                 f"🧠 Setup Check:\n{notes}"
             )
         else:
             res_emoji = "✅" if pnl_pts > 0 else "❌"
             title = f"[GOLD EXIT][{tag}] {fut['trading_symbol']} ({reason})"
             body = (
-                f"{res_emoji} EXIT ({reason}) | {tf_label} Bar: {bar_ts.strftime('%Y-%m-%d %H:%M')}\n"
-                f"💰 Exit: {px:.1f} | Move: {pnl_pts:+.1f} pts\n"
-                f"💵 Est. Futures Eq: 2 lots GOLDM=Rs{pnl_pts*20:+,.0f} | 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}\n"
-                f"{opt_line}"
+                f"{res_emoji} EXIT ({reason})  |  {tag}\n\n"
+                f"💰 GOLDM Exit: {px:.1f}  |  Move: {pnl_pts:+.1f} pts\n"
+                f"💵 Est. Futures Eq: 2 lots GOLDM=Rs{pnl_pts*20:+,.0f} | 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}\n\n"
+                f"📊 Option Now: {osym} | LTP: {oltp} (Bid/Ask: {obid}/{oask})"
             )
         print(f"{title}\n{body}")
         notify(title, body)
