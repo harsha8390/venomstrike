@@ -19,6 +19,7 @@ ROOT = os.path.dirname(HERE)
 NIFTY_KEY = "NSE_INDEX|Nifty 50"
 SENSEX_KEY = "BSE_INDEX|SENSEX"
 FINNIFTY_KEY = "NSE_INDEX|Nifty Fin Service"
+BANKNIFTY_KEY = "NSE_INDEX|Nifty Bank"
 LEDGER = os.path.join(ROOT, "paper_trades", "trades.csv")
 LOT_SIZE = 65
 
@@ -143,6 +144,10 @@ def _strategy_style(strat: str) -> str:
         return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
     if "order_block" in strat:
         return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
+    if "open_drive" in strat and "banknifty" in strat:
+        return "⚡ QUICK 1.5R TARGET (+ 15:15 EOD)"
+    if "nr7_orb" in strat and "banknifty" in strat:
+        return "⚡ QUICK 3R TARGET (+ 15:15 EOD)"
     return "🚀 TREND RUNNER (BE @ +1R + 2.5x ATR trail)"
 
 
@@ -536,9 +541,11 @@ class MarketLabEngine:
         self.or15_l: Optional[float] = None
         self.day_bar_idx = 0
 
-        # Swing / BOS / Order-block state
+        # Swing / BOS / Order-block / Double-bottom state
         self.swh: Optional[float] = None
         self.swl: Optional[float] = None
+        self.day_lows: list[float] = []
+        self.day_highs: list[float] = []
         self.ob_long: Optional[tuple[float, float, int]] = None   # (hi, lo, born_idx)
         self.ob_short: Optional[tuple[float, float, int]] = None  # (hi, lo, born_idx)
 
@@ -560,6 +567,8 @@ class MarketLabEngine:
         self.day_o = self.day_h = self.day_l = self.day_c = None
         self.or15_h = self.or15_l = None
         self.day_bar_idx = 0
+        self.day_lows = []
+        self.day_highs = []
         self.ob_long = self.ob_short = None
         self.traded_today = False
         self.pos = None
@@ -577,12 +586,17 @@ class MarketLabEngine:
             self.high3.pop(0)
 
         i = len(self.bars) - 1
+        prev_swh, prev_swl = self.swh, self.swl
         if i >= 4:
             p = i - 2
             if self.bars[p][2] == max(x[2] for x in self.bars[p - 2 : i + 1]):
                 self.swh = self.bars[p][2]
+                if self.swh != prev_swh:
+                    self.day_highs = self.day_highs[-1:] + [self.swh]
             if self.bars[p][3] == min(x[3] for x in self.bars[p - 2 : i + 1]):
                 self.swl = self.bars[p][3]
+                if self.swl != prev_swl:
+                    self.day_lows = self.day_lows[-1:] + [self.swl]
 
         if self.day_bar_idx == 0:
             self.or15_h, self.or15_l = h, l
@@ -661,6 +675,24 @@ class MarketLabEngine:
                 self.ob_short = None
                 return ("short", sl)
 
+        elif self.rule == "double_bottom":
+            if (
+                len(self.day_lows) == 2 and abs(self.day_lows[0] - self.day_lows[1]) < 0.3 * atr
+                and self.swh is not None and c > self.swh and prev_c_val <= self.swh
+                and self.swh > max(self.day_lows[0], self.day_lows[1]) + 0.5 * atr
+            ):
+                sl = min(self.day_lows[0], self.day_lows[1]) - 0.1 * atr
+                self.day_lows = []
+                return ("long", sl)
+            if (
+                len(self.day_highs) == 2 and abs(self.day_highs[0] - self.day_highs[1]) < 0.3 * atr
+                and self.swl is not None and c < self.swl and prev_c_val >= self.swl
+                and self.swl < min(self.day_highs[0], self.day_highs[1]) - 0.5 * atr
+            ):
+                sl = max(self.day_highs[0], self.day_highs[1]) + 0.1 * atr
+                self.day_highs = []
+                return ("short", sl)
+
         return None
 
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool, token: str, contracts: list[dict]):
@@ -678,9 +710,10 @@ class MarketLabEngine:
             is_l = p["dir"] == "long"
             p["ext"] = max(p["ext"], h) if is_l else min(p["ext"], l)
             hit_sl = (is_l and l <= p["sl"]) or (not is_l and h >= p["sl"])
+            hit_tp = p.get("tp") is not None and ((is_l and h >= p["tp"]) or (not is_l and l <= p["tp"]))
             hit_eod = ts.time() >= dt.time(15, 15)
-            if hit_sl or hit_eod:
-                reason = "eod" if hit_eod else ("be_or_trail" if p["be_hit"] else "sl")
+            if hit_sl or hit_tp or hit_eod:
+                reason = "eod" if hit_eod else ("target" if hit_tp else ("be_or_trail" if p["be_hit"] else "sl"))
                 ltp, bid, ask = fetch_quote(token, p["key"])
                 pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
                 pnl_real = (bid - p["entry_ask"]) * self.lot_size
@@ -727,11 +760,21 @@ class MarketLabEngine:
             ltp, bid, ask = fetch_quote(token, con["instrument_key"])
             sym_pfx = self.tag.split("_")[0].upper()
             sym = f"{sym_pfx}{con['expiry']}{int(con['strike_price'])}{opt}"
+            tp_spot = None
+            if self.exit_mode == "rr15":
+                tp_spot = c + 1.5 * r if direction == "long" else c - 1.5 * r
+                tp_desc = f"{tp_spot:.1f} (1.5R)"
+            elif self.exit_mode == "rr3":
+                tp_spot = c + 3.0 * r if direction == "long" else c - 3.0 * r
+                tp_desc = f"{tp_spot:.1f} (3R)"
+            elif self.exit_mode == "trail":
+                tp_desc = f"BE @ +1R ({r:.0f}pts) / Trail 2.5x ATR"
+            else:
+                tp_desc = "EOD 15:15 IST"
             self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
-                        "ent": c, "sl": sl, "r": r, "ext": h if direction == "long" else l,
+                        "ent": c, "sl": sl, "tp": tp_spot, "r": r, "ext": h if direction == "long" else l,
                         "be_hit": False, "entry_ltp": ltp, "entry_ask": ask}
             self.traded_today = True
-            tp_desc = f"BE @ +1R ({r:.0f}pts) / Trail 2.5x ATR" if self.exit_mode == "trail" else "EOD 15:15 IST"
             print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} SL={sl:.1f} ({tp_desc})")
             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
@@ -756,7 +799,9 @@ def main():
     sx_contracts = fetch_contracts(token, SENSEX_KEY)
     fn_candles = fetch_5m_candles(token, FINNIFTY_KEY, days_back=25)
     fn_contracts = fetch_contracts(token, FINNIFTY_KEY)
-    print(f"Loaded 5m candles: NIFTY={len(candles)}, SENSEX={len(sx_candles)}, FINNIFTY={len(fn_candles)}")
+    bnf_candles = fetch_5m_candles(token, BANKNIFTY_KEY, days_back=25)
+    bnf_contracts = fetch_contracts(token, BANKNIFTY_KEY)
+    print(f"Loaded 5m candles: NIFTY={len(candles)}, SENSEX={len(sx_candles)}, FINNIFTY={len(fn_candles)}, BANKNIFTY={len(bnf_candles)}")
 
     eng = Ifvg50ptEngine()
     sx_eng = Index1015Bb15Engine("sensex_1015_otm3_bb15", step=100, sl_pts=100.0, bb_min=100.0, bb_max=250.0, alloc_pct=0.20, starting_cash=100000.0)
@@ -769,6 +814,11 @@ def main():
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
+    ]
+    ml_bnf_engines = [
+        MarketLabEngine("banknifty_30m_open_drive", "open_drive", tf_min=30, exit_mode="rr15", step=100, lot_size=30),
+        MarketLabEngine("banknifty_30m_nr7_orb", "nr7_orb", tf_min=30, exit_mode="rr3", step=100, lot_size=30),
+        MarketLabEngine("banknifty_30m_double_bottom", "double_bottom", tf_min=30, exit_mode="trail", step=100, lot_size=30),
     ]
     today = dt.date.today()
 
@@ -788,13 +838,16 @@ def main():
         _warmup(me, candles, contracts)
     for me in ml_sensex_engines:
         _warmup(me, sx_candles, sx_contracts)
+    for me in ml_bnf_engines:
+        _warmup(me, bnf_candles, bnf_contracts)
 
-    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +5 MarketLab engines")
+    print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +8 MarketLab engines")
     if args.test_warmup:
         for nm, c_list, c_cons, step, off in [
             ("NIFTY", candles, contracts, 50, 0),
             ("SENSEX", sx_candles, sx_contracts, 100, 3),
             ("FINNIFTY", fn_candles, fn_contracts, 50, 3),
+            ("BANKNIFTY", bnf_candles, bnf_contracts, 100, 0),
         ]:
             con = resolve_contract(c_cons, today, c_list[-1][4], "CE", step, off, True)
             if con:
@@ -805,6 +858,7 @@ def main():
     seen_ts = {ts for ts, *_ in candles if ts.date() == today}
     seen_sx = {ts for ts, *_ in sx_candles if ts.date() == today}
     seen_fn = {ts for ts, *_ in fn_candles if ts.date() == today}
+    seen_bnf = {ts for ts, *_ in bnf_candles if ts.date() == today}
     for ts, o, h, l, c in candles:
         if ts.date() == today:
             eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
@@ -818,14 +872,18 @@ def main():
     for ts, o, h, l, c in fn_candles:
         if ts.date() == today:
             fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
+    for ts, o, h, l, c in bnf_candles:
+        if ts.date() == today:
+            for me in ml_bnf_engines:
+                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
 
-    print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY, 09:15-15:20 IST).")
+    print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY + BANKNIFTY, 09:15-15:20 IST).")
     last_hb = time_mod.monotonic()
     notify(
         "[ALIVE] Live Paper Trader Started",
         f"✅ Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
-        f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FINNIFTY: {fn_candles[-1][4]:.1f}\n"
-        f"🧠 Active: 8 engines (3 existing + 5 MarketLab) | 3m polling until 15:22 IST.",
+        f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FIN: {fn_candles[-1][4]:.1f} | BNF: {bnf_candles[-1][4]:.1f}\n"
+        f"🧠 Active: 11 engines (3 existing + 8 MarketLab) | 3m polling until 15:22 IST.",
     )
     while True:
         now = dt.datetime.now()
@@ -860,23 +918,29 @@ def main():
                 if ts.date() == today and ts not in seen_fn:
                     seen_fn.add(ts)
                     fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
+            bnf_list = fetch_5m_candles(token, BANKNIFTY_KEY, days_back=2)
+            for ts, o, h, l, c in bnf_list:
+                if ts.date() == today and ts not in seen_bnf:
+                    seen_bnf.add(ts)
+                    for me in ml_bnf_engines:
+                        me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
 
             if (time_mod.monotonic() - last_hb) >= 5400:  # 90 minutes
                 last_hb = time_mod.monotonic()
                 all_open = [
                     f"{t}: {e.pos['symbol']}"
                     for t, e in [("NIFTY_IFVG", eng), ("SENSEX_1015", sx_eng), ("FIN_1015", fn_eng)]
-                    + [(m.tag, m) for m in ml_nifty_engines + ml_sensex_engines]
+                    + [(m.tag, m) for m in ml_nifty_engines + ml_sensex_engines + ml_bnf_engines]
                     if e.pos
                 ]
                 open_txt = "\n  • ".join(all_open) if all_open else "None"
                 notify(
                     "[HEARTBEAT] Paper Trader Running",
                     f"💓 Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
-                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FINNIFTY: {fn_list[-1][4]:.1f}\n"
+                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FIN: {fn_list[-1][4]:.1f} | BNF: {bnf_list[-1][4]:.1f}\n"
                     f"📌 Open:\n  • {open_txt}" if all_open else
                     f"💓 Time: {dt.datetime.now().strftime('%H:%M IST')}\n"
-                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FINNIFTY: {fn_list[-1][4]:.1f}\n"
+                    f"📊 NIFTY: {nf_list[-1][4]:.1f} | SENSEX: {sx_list[-1][4]:.1f} | FIN: {fn_list[-1][4]:.1f} | BNF: {bnf_list[-1][4]:.1f}\n"
                     f"📌 Open: None",
                 )
         except Exception as e:
