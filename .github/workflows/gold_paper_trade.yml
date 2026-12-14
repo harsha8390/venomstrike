@@ -2,9 +2,18 @@ name: MCX Gold 1H Trend Watcher
 
 on:
   schedule:
-    # Starts at 17:25 IST (11:55 UTC), Mon-Fri, runs ~5h 45m until 23:10 IST
-    - cron: '55 11 * * 1-5'
+    # 3 shifts Mon-Fri for full MCX Gold coverage (09:05 -> 23:10 IST) within GitHub's 360m job limit:
+    # Shift 1: 09:05 IST (03:35 UTC) -> ~14:50 IST
+    # Shift 2: 14:45 IST (09:15 UTC) -> ~20:30 IST
+    # Shift 3: 20:15 IST (14:45 UTC) -> 23:10 IST
+    - cron: '35 3 * * 1-5'
+    - cron: '15 9 * * 1-5'
+    - cron: '45 14 * * 1-5'
   workflow_dispatch:
+
+concurrency:
+  group: mcxgold-watcher
+  cancel-in-progress: true
 
 jobs:
   gold_watch:
