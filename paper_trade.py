@@ -46,7 +46,7 @@ def api_get(url: str, token: str) -> dict:
         return json.load(r)
 
 
-def fetch_5m_candles(token: str, instrument_key: str = NIFTY_KEY, days_back: int = 25) -> list[tuple[dt.datetime, float, float, float, float]]:
+def fetch_5m_candles(token: str, instrument_key: str = NIFTY_KEY, days_back: int = 25, include_vol: bool = False) -> list[tuple]:
     end = dt.date.today()
     start = end - dt.timedelta(days=days_back)
     url = f"https://api.upstox.com/v3/historical-candle/{urllib.parse.quote(instrument_key, safe='')}/minutes/5/{end}/{start}"
@@ -56,7 +56,10 @@ def fetch_5m_candles(token: str, instrument_key: str = NIFTY_KEY, days_back: int
     seen = {}
     for row in hist + intra:
         ts = dt.datetime.fromisoformat(row[0])
-        seen[ts] = (ts, float(row[1]), float(row[2]), float(row[3]), float(row[4]))
+        if include_vol:
+            seen[ts] = (ts, float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5]) if len(row) > 5 else 0.0)
+        else:
+            seen[ts] = (ts, float(row[1]), float(row[2]), float(row[3]), float(row[4]))
     now_ist = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
     cur_5m_start = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
     return [seen[k] for k in sorted(seen) if k < cur_5m_start]
@@ -144,6 +147,8 @@ def _strategy_style(strat: str) -> str:
         return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
     if "order_block" in strat:
         return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
+    if "ema_vwap" in strat:
+        return "⚡ MIDDAY 2R TARGET (11:30-14:00, 2yr PF 1.30)"
     if "orb_2bar" in strat:
         return "⚡ QUICK 2R TARGET (+ 15:15 EOD, 2026-Regime)"
     if "open_drive" in strat and "banknifty" in strat:
@@ -850,6 +855,116 @@ class MarketLabEngine:
                        "wick_note": _wick_check_note(o, h, l, c, direction == "long")})
 
 
+class SensexFutEmaVwapEngine:
+    """5-minute SENSEX FUT EMA 9/15 + Session VWAP crossover engine (11:30-14:00, MaxR=200, 2R target)."""
+    def __init__(self, tag: str = "sensex_fut_5m_ema_vwap", step: int = 100, lot_size: int = 20):
+        self.tag = tag
+        self.step = step
+        self.lot_size = lot_size
+        self.pv = self.vv = 0.0
+        self.e9 = self.e15 = self.pe9 = self.pe15 = None
+        self.lows: list[float] = []
+        self.highs: list[float] = []
+        self.cross_dir = 0
+        self.cross_age = 0
+        self.sig_dir = 0
+        self.sig_lvl = self.sig_sl = None
+        self.traded_today = False
+        self.pos: Optional[dict] = None
+
+    def new_day(self):
+        self.pv = self.vv = 0.0
+        self.lows = []
+        self.highs = []
+        self.cross_dir = self.cross_age = 0
+        self.sig_dir = 0
+        self.sig_lvl = self.sig_sl = None
+        self.traded_today = False
+        self.pos = None
+
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, v: float, live: bool, token: str, contracts: list[dict]):
+        self.pv += ((h + l + c) / 3.0) * v
+        self.vv += v
+        vwap = self.pv / self.vv if self.vv > 0 else c
+        self.pe9, self.pe15 = self.e9, self.e15
+        self.e9 = c if self.e9 is None else (2.0 / 10.0) * c + (8.0 / 10.0) * self.e9
+        self.e15 = c if self.e15 is None else (2.0 / 16.0) * c + (14.0 / 16.0) * self.e15
+        self.lows.append(l)
+        self.highs.append(h)
+
+        if live and self.pos is not None:
+            p = self.pos
+            is_l = p["dir"] == "long"
+            hit_sl = (is_l and l <= p["sl"]) or (not is_l and h >= p["sl"])
+            hit_tp = (is_l and h >= p["tp"]) or (not is_l and l <= p["tp"])
+            hit_eod = ts.time() >= dt.time(15, 15)
+            if hit_sl or hit_tp or hit_eod:
+                reason = "eod" if hit_eod else ("target" if hit_tp else "sl")
+                ltp, bid, ask = fetch_quote(token, p["key"])
+                pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
+                pnl_real = (bid - p["entry_ask"]) * self.lot_size
+                log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                           "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                           "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                           "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+                self.pos = None
+                return
+            _check_post_entry_trap(p, self.tag, ts, o, c, token)
+            return
+
+        hm = ts.hour * 100 + ts.minute
+        if self.traded_today or self.pe9 is None or self.pe15 is None or not (1130 <= hm < 1400):
+            return
+
+        if live and self.sig_dir != 0:
+            direction = None
+            sl = self.sig_sl
+            if self.sig_dir == 1 and h > self.sig_lvl:
+                r = c - sl
+                if 5.0 <= r <= 200.0:
+                    direction = "long"
+            elif self.sig_dir == -1 and l < self.sig_lvl:
+                r = sl - c
+                if 5.0 <= r <= 200.0:
+                    direction = "short"
+            self.sig_dir = 0
+            if direction:
+                opt = "CE" if direction == "long" else "PE"
+                con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+                if con:
+                    ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+                    sym = f"SENSEX{con['expiry']}{int(con['strike_price'])}{opt}"
+                    r = (c - sl) if direction == "long" else (sl - c)
+                    tp = c + 2.0 * r if direction == "long" else c - 2.0 * r
+                    self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
+                                "ent": c, "sl": sl, "tp": tp, "entry_ltp": ltp, "entry_ask": ask}
+                    self.traded_today = True
+                    log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
+                               "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                               "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
+                               "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": f"{tp:.1f} (2R)",
+                               "wick_note": _wick_check_note(o, h, l, c, direction == "long")})
+            return
+
+        if self.pe9 <= self.pe15 and self.e9 > self.e15:
+            self.cross_dir, self.cross_age = 1, 0
+        elif self.pe9 >= self.pe15 and self.e9 < self.e15:
+            self.cross_dir, self.cross_age = -1, 0
+        elif self.cross_dir != 0:
+            self.cross_age += 1
+            if self.cross_age > 6:
+                self.cross_dir = 0
+
+        if self.cross_dir == 1 and c > o and c > self.e9 and c > self.e15 and c > vwap and len(self.lows) >= 3:
+            sl = min(self.lows[-3:])
+            if 5.0 <= (h - sl) <= 200.0:
+                self.sig_dir, self.sig_lvl, self.sig_sl, self.cross_dir = 1, h, sl, 0
+        elif self.cross_dir == -1 and c < o and c < self.e9 and c < self.e15 and c < vwap and len(self.highs) >= 3:
+            sl = max(self.highs[-3:])
+            if 5.0 <= (sl - l) <= 200.0:
+                self.sig_dir, self.sig_lvl, self.sig_sl, self.cross_dir = -1, l, sl, 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-warmup", action="store_true", help="Verify Upstox 5m warmup + contract + quote lookup and exit")
@@ -869,7 +984,17 @@ def main():
     fn_contracts = fetch_contracts(token, FINNIFTY_KEY)
     bnf_candles = fetch_5m_candles(token, BANKNIFTY_KEY, days_back=25)
     bnf_contracts = fetch_contracts(token, BANKNIFTY_KEY)
-    print(f"Loaded 5m candles: NIFTY={len(candles)}, SENSEX={len(sx_candles)}, FINNIFTY={len(fn_candles)}, BANKNIFTY={len(bnf_candles)}")
+    sx_fut_key = None
+    sx_fut_candles = []
+    try:
+        import orderflow_absorption
+        sxf = orderflow_absorption.find_front_future("https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz", "SENSEX")
+        if sxf:
+            sx_fut_key = sxf["instrument_key"]
+            sx_fut_candles = fetch_5m_candles(token, sx_fut_key, days_back=25, include_vol=True)
+    except Exception as e:
+        print(f"[WARN] SENSEX FUT fetch skipped: {e}")
+    print(f"Loaded 5m candles: NIFTY={len(candles)}, SENSEX={len(sx_candles)}, SENSEX_FUT={len(sx_fut_candles)}, FINNIFTY={len(fn_candles)}, BANKNIFTY={len(bnf_candles)}")
 
     eng = Ifvg50ptEngine()
     sx_eng = Index1015Bb15Engine("sensex_1015_otm3_bb15", step=100, sl_pts=100.0, bb_min=100.0, bb_max=250.0, alloc_pct=0.20, starting_cash=100000.0)
@@ -889,6 +1014,7 @@ def main():
         MarketLabEngine("banknifty_30m_nr7_orb", "nr7_orb", tf_min=30, exit_mode="rr3", step=100, lot_size=30),
         MarketLabEngine("banknifty_30m_double_bottom", "double_bottom", tf_min=30, exit_mode="trail", step=100, lot_size=30),
     ]
+    sx_fut_eng = SensexFutEmaVwapEngine("sensex_fut_5m_ema_vwap", step=100, lot_size=20)
     today = dt.date.today()
 
     def _warmup(engine, c_list, c_cons):
@@ -909,6 +1035,14 @@ def main():
         _warmup(me, sx_candles, sx_contracts)
     for me in ml_bnf_engines:
         _warmup(me, bnf_candles, bnf_contracts)
+    if sx_fut_candles:
+        last_d = None
+        for ts, o, h, l, c, v in sx_fut_candles:
+            if ts.date() != last_d:
+                last_d = ts.date()
+                sx_fut_eng.new_day()
+            if ts.date() < today:
+                sx_fut_eng.step_5m(ts, o, h, l, c, v, live=False, token=token, contracts=sx_contracts)
 
     print(f"Warmup complete: NIFTY {len(eng.known_sr)} S/R, {len(eng.zones)} zones | SENSEX EMA20={sx_eng.ema20:.1f} | FINNIFTY EMA20={fn_eng.ema20:.1f} | +8 MarketLab engines")
     if args.test_warmup:
@@ -928,6 +1062,7 @@ def main():
     seen_sx = {ts for ts, *_ in sx_candles if ts.date() == today}
     seen_fn = {ts for ts, *_ in fn_candles if ts.date() == today}
     seen_bnf = {ts for ts, *_ in bnf_candles if ts.date() == today}
+    seen_sxf = {ts for ts, *_ in sx_fut_candles if ts.date() == today}
     for ts, o, h, l, c in candles:
         if ts.date() == today:
             eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
@@ -945,6 +1080,9 @@ def main():
         if ts.date() == today:
             for me in ml_bnf_engines:
                 me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
+    for ts, o, h, l, c, v in sx_fut_candles:
+        if ts.date() == today:
+            sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts)
 
     print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY + BANKNIFTY, 09:15-15:20 IST).")
     try:
@@ -957,7 +1095,7 @@ def main():
         "[ALIVE] Live Paper Trader Started",
         f"✅ Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
         f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FIN: {fn_candles[-1][4]:.1f} | BNF: {bnf_candles[-1][4]:.1f}\n"
-        f"🧠 Active: 12 engines (3 existing + 8 MarketLab + sensex_15m_orb_2bar) | 3m polling until 15:22 IST.",
+        f"🧠 Active: 13 engines (3 existing + 8 MarketLab + orb_2bar + ema_vwap) | 3m polling until 15:22 IST.",
     )
     while True:
         now = dt.datetime.now()
@@ -998,12 +1136,18 @@ def main():
                     seen_bnf.add(ts)
                     for me in ml_bnf_engines:
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
+            if sx_fut_key:
+                sxf_list = fetch_5m_candles(token, sx_fut_key, days_back=2, include_vol=True)
+                for ts, o, h, l, c, v in sxf_list:
+                    if ts.date() == today and ts not in seen_sxf:
+                        seen_sxf.add(ts)
+                        sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts)
 
             if (time_mod.monotonic() - last_hb) >= 5400:  # 90 minutes
                 last_hb = time_mod.monotonic()
                 all_open = [
                     f"{t}: {e.pos['symbol']}"
-                    for t, e in [("NIFTY_IFVG", eng), ("SENSEX_1015", sx_eng), ("FIN_1015", fn_eng)]
+                    for t, e in [("NIFTY_IFVG", eng), ("SENSEX_1015", sx_eng), ("FIN_1015", fn_eng), ("SENSEX_EMA_VWAP", sx_fut_eng)]
                     + [(m.tag, m) for m in ml_nifty_engines + ml_sensex_engines + ml_bnf_engines]
                     if e.pos
                 ]
