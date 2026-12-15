@@ -2,8 +2,8 @@ name: Live Paper Trader
 
 on:
   schedule:
-    # 03:50 UTC = 09:20 IST, Mon-Fri (runs ~5h 57m until 15:17 IST, safely within 360m limit)
-    - cron: '50 3 * * 1-5'
+    # 03:47 UTC = 09:17 IST, Mon-Fri (runs ~5h 59m until 15:16 IST, within 360m limit)
+    - cron: '47 3 * * 1-5'
   workflow_dispatch:
 
 jobs:

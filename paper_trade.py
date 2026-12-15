@@ -237,8 +237,13 @@ def log_trade(row: dict) -> None:
             f"📊 Spot Now: {spot_f}  |  🕒 {ts_str}",
             f"📝 Strategy: {strat}",
         ]
-        if row.get("wick_note"):
-            lines.extend(["", f"🧠 Setup Check:\n{row['wick_note']}"])
+        setup_lines = [row["wick_note"]] if row.get("wick_note") else []
+        if ts_str[11:16] < "09:45":
+            setup_lines.append("⚠️ EARLY SESSION (<09:45 IST): High opening whipsaw risk — watch for [TRAP WARNING] snap-back.")
+        if "orb_2bar" in strat:
+            setup_lines.append("⚠️ 2026-REGIME ENGINE: PF 1.44 in 2026 (0.94 in choppy 2025) — size carefully.")
+        if setup_lines:
+            lines.extend(["", "🧠 Setup Check:\n" + "\n".join(setup_lines)])
     else:
         icon = "⚡" if act == "PARTIAL" else ("✅" if (pnl != "" and float(pnl) > 0) else "❌")
         lines = [
