@@ -2,29 +2,68 @@ name: MCX Gold 1H Trend Watcher
 
 on:
   schedule:
-    # 3 shifts Mon-Fri for full MCX Gold coverage (09:05 -> 23:10 IST) within GitHub's 360m job limit:
-    # Shift 1: 09:05 IST (03:35 UTC) -> ~14:50 IST
-    # Shift 2: 14:45 IST (09:15 UTC) -> ~20:30 IST
-    # Shift 3: 20:15 IST (14:45 UTC) -> 23:10 IST
-    - cron: '35 3 * * 1-5'
-    - cron: '15 9 * * 1-5'
-    - cron: '45 14 * * 1-5'
+    # 3 shifts Mon-Fri (09:03, 14:38, 20:08 IST) with +10m off-peak backup crons
+    - cron: '33 3 * * 1-5'
+    - cron: '43 3 * * 1-5'
+    - cron: '8 9 * * 1-5'
+    - cron: '18 9 * * 1-5'
+    - cron: '38 14 * * 1-5'
+    - cron: '48 14 * * 1-5'
   workflow_dispatch:
-
-concurrency:
-  group: mcxgold-watcher
-  cancel-in-progress: true
 
 jobs:
   gold_watch:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
+      - name: Guard duplicate backups and hand off old shift (>3h)
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, urllib.request
+          hdrs = {"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['REPO']}/actions/workflows/gold_paper_trade.yml/runs?status=in_progress&per_page=5",
+              headers=hdrs,
+          )
+          with urllib.request.urlopen(req, timeout=15) as r:
+              runs = json.load(r).get("workflow_runs", [])
+          now = dt.datetime.now(dt.timezone.utc)
+          for x in runs:
+              if str(x["id"]) == os.environ["RUN_ID"]:
+                  continue
+              started = dt.datetime.fromisoformat(x["run_started_at"].replace("Z", "+00:00"))
+              age_h = (now - started).total_seconds() / 3600.0
+              if os.environ["EVT"] == "schedule" and age_h < 3.0:
+                  print(f"Shift already active (<3h old, run #{x['run_number']}); skipping backup.")
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                      f.write("skip=true\n")
+                  break
+              # Hand off from previous shift (>3h) or manual restart
+              creq = urllib.request.Request(
+                  f"https://api.github.com/repos/{os.environ['REPO']}/actions/runs/{x['id']}/cancel",
+                  headers=hdrs,
+                  method="POST",
+              )
+              try:
+                  urllib.request.urlopen(creq, timeout=10)
+                  print(f"Cancelled prior run #{x['run_number']} (age={age_h:.1f}h) for clean handoff.")
+              except Exception as e:
+                  print(f"Cancel warn for #{x['run_number']}: {e}")
+          PY
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: '3.11'
       - name: Check MCX Gold 1H Donchian(10 & 20) + 15m PDH/Pivot
+        if: steps.guard.outputs.skip != 'true'
         env:
           TZ: Asia/Kolkata
           UPSTOX_TOKEN: ${{ secrets.UPSTOX_TOKEN }}
