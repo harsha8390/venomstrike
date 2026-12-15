@@ -89,7 +89,7 @@ def fetch_mcx_goldm() -> tuple[dict, list[dict]]:
 
 
 def fetch_bars(
-    token: str, instrument_key: str, days_back: int = 25, vol_out: dict[str, float] | None = None
+    token: str, instrument_key: str, days_back: int = 25, vol_out: dict | None = None
 ) -> tuple[list[tuple[dt.datetime, float, float, float, float]], list[tuple[dt.datetime, float, float, float, float]]]:
     today = dt.datetime.now(IST).date()
     start = today - dt.timedelta(days=days_back)
@@ -131,6 +131,7 @@ def fetch_bars(
                 avg_v = sum(v_map[x[0]] for x in b_list[-11:-1]) / 10.0
                 if avg_v > 0:
                     vol_out[lbl] = v_map[b_list[-1][0]] / avg_v
+        vol_out["15m_vols"] = [b15_v[x[0]] for x in bars_15m]
     return bars_1h, bars_15m
 
 
@@ -392,6 +393,77 @@ def run_15m_bos_replay(
     return (last_bar_ts, pos, last_close, latest_event)
 
 
+def run_15m_sweep_replay(
+    bars_15m: list[tuple[dt.datetime, float, float, float, float]],
+    vols_15m: list[float],
+) -> tuple[dt.datetime, dict | None, float, tuple | None]:
+    last_bar_ts = bars_15m[-1][0]
+    last_close = bars_15m[-1][4]
+    pos = None
+    latest_event = None
+    atr15 = None
+    prev_c = None
+    cur_day = None
+
+    for i, (ts, o, h, l, c) in enumerate(bars_15m):
+        day = ts.date()
+        if day != cur_day:
+            if pos is not None:
+                pnl = (c - pos["ent"]) * pos["dir"]
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, c, pnl, "day_reset")
+                pos = None
+            cur_day = day
+
+        tr = (h - l) if prev_c is None else max(h - l, abs(h - prev_c), abs(l - prev_c))
+        atr15 = tr if atr15 is None else (13.0 * atr15 + tr) / 14.0
+        prev_c = c
+
+        if pos is not None:
+            ep = None
+            reason = None
+            if pos["dir"] == 1:
+                if l <= pos["sl"]:
+                    ep, reason = pos["sl"], "sl"
+                elif h >= pos["tp"]:
+                    ep, reason = pos["tp"], "target_2r"
+            else:
+                if h >= pos["sl"]:
+                    ep, reason = pos["sl"], "sl"
+                elif l <= pos["tp"]:
+                    ep, reason = pos["tp"], "target_2r"
+            if ep is None and (ts.hour > 23 or (ts.hour == 23 and ts.minute >= 10)):
+                ep, reason = c, "eod_2310"
+            if ep is not None:
+                pnl = (ep - pos["ent"]) * pos["dir"]
+                if ts == last_bar_ts:
+                    latest_event = ("EXIT", pos, ep, pnl, reason)
+                pos = None
+                continue
+
+        if pos is None and i >= 20 and len(vols_15m) == len(bars_15m) and atr15 and atr15 > 0 and 10 <= ts.hour < 22:
+            avg_v = sum(vols_15m[i - 10 : i]) / 10.0
+            if avg_v > 0 and vols_15m[i] >= 1.5 * avg_v:
+                hi20 = max(x[2] for x in bars_15m[i - 20 : i])
+                lo20 = min(x[3] for x in bars_15m[i - 20 : i])
+                if h > hi20 and c < hi20 and c < o:
+                    sl = h + 0.2 * atr15
+                    r = sl - c
+                    if r > 0.2 * atr15:
+                        pos = {"dir": -1, "opt": "PE", "ent": c, "sl": sl, "tp": c - 2.0 * r, "ts": ts}
+                        if ts == last_bar_ts:
+                            latest_event = ("ENTRY", pos, c, 0.0, "sweep15_absorb_2r")
+                elif l < lo20 and c > lo20 and c > o:
+                    sl = l - 0.2 * atr15
+                    r = c - sl
+                    if r > 0.2 * atr15:
+                        pos = {"dir": 1, "opt": "CE", "ent": c, "sl": sl, "tp": c + 2.0 * r, "ts": ts}
+                        if ts == last_bar_ts:
+                            latest_event = ("ENTRY", pos, c, 0.0, "sweep15_absorb_2r")
+
+    return (last_bar_ts, pos, last_close, latest_event)
+
+
 def fmt_positions(positions: dict[str, dict | None]) -> str:
     lines = []
     for tag, pos in positions.items():
@@ -408,7 +480,9 @@ def _build_conviction_notes(
 ) -> str:
     notes = []
     don10 = positions.get("DON10")
-    if tf_label == "15m":
+    if tag == "SWEEP15":
+        notes.append("🔥 ABSORPTION SWEEP: 15m 20-bar liquidity sweep + >=1.5x vol (115d PF 1.40, 2R target).")
+    elif tf_label == "15m":
         if bar_ts.hour >= 18:
             notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
         else:
@@ -560,6 +634,12 @@ def eval_once(
     print(f"[BOS15] 15m {last_15m_ts} | Open: {pos_bos} | Event: {ev_bos}")
     if ev_bos is not None:
         events_15m.append(("BOS15", ev_bos))
+
+    _, pos_sw, _, ev_sw = run_15m_sweep_replay(bars_15m, vol_ratios.get("15m_vols", []))
+    positions["SWEEP15"] = pos_sw
+    print(f"[SWEEP15] 15m {last_15m_ts} | Open: {pos_sw} | Event: {ev_sw}")
+    if ev_sw is not None:
+        events_15m.append(("SWEEP15", ev_sw))
 
     vr15 = vol_ratios.get("15m", 0.0)
     if len(bars_15m) >= 9 and vr15 >= 1.2:
