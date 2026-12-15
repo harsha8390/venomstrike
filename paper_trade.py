@@ -151,6 +151,14 @@ def _strategy_style(strat: str) -> str:
     return "🚀 TREND RUNNER (BE @ +1R + 2.5x ATR trail)"
 
 
+def _wick_check_note(o: float, h: float, l: float, c: float, is_long: bool) -> str:
+    rng = max(h - l, 1e-9)
+    wick = (h - c) / rng if is_long else (c - l) / rng
+    if wick > 0.35:
+        return f"⚠️ WICK-TRAP RISK: {wick*100:.0f}% rejection wick (>35% — wait 1 bar to confirm hold)."
+    return f"✅ STRONG CLOSE: {wick*100:.0f}% wick (<=35% — clean close)."
+
+
 def log_trade(row: dict) -> None:
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
     exists = os.path.exists(LEDGER)
@@ -204,6 +212,8 @@ def log_trade(row: dict) -> None:
             f"📊 Spot Now: {spot_f}  |  🕒 {ts_str}",
             f"📝 Strategy: {strat}",
         ]
+        if row.get("wick_note"):
+            lines.extend(["", f"🧠 Setup Check:\n{row['wick_note']}"])
     else:
         icon = "⚡" if act == "PARTIAL" else ("✅" if (pnl != "" and float(pnl) > 0) else "❌")
         lines = [
@@ -369,7 +379,8 @@ class Ifvg50ptEngine:
                     log_trade({"strategy": "ifvg_v2_50pt_SL120", "side": opt, "symbol": sym,
                                "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                                "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
-                               "lots": "1 (65 qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": f"{tgt:.1f}"})
+                               "lots": "1 (65 qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": f"{tgt:.1f}",
+                               "wick_note": _wick_check_note(o, h, l, c, d_str == "bullish")})
 
 
 class Index1015Bb15Engine:
@@ -510,7 +521,8 @@ class Index1015Bb15Engine:
                        "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
                        "lots": f"{lots} ({lots * lot_sz} qty, 50/50 split)",
                        "spot_sl": f"{sl:.1f}",
-                       "spot_tp1": f"{(c + t1_pts) if direction == 'long' else (c - t1_pts):.1f} (+1.5x ATR15 runner)"})
+                       "spot_tp1": f"{(c + t1_pts) if direction == 'long' else (c - t1_pts):.1f} (+1.5x ATR15 runner)",
+                       "wick_note": _wick_check_note(o, h, l, c, direction == "long")})
 
 
 class MarketLabEngine:
@@ -779,7 +791,8 @@ class MarketLabEngine:
             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                        "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
-                       "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": tp_desc})
+                       "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": tp_desc,
+                       "wick_note": _wick_check_note(o, h, l, c, direction == "long")})
 
 
 def main():
