@@ -167,6 +167,20 @@ STRATEGY_EDGE = {
 }
 
 
+def _strategy_priority(strat: str) -> tuple[str, str]:
+    p1 = (
+        "nr7_orb", "pivot_r1", "or_low_sweep", "bb_squeeze",
+        "order_block", "cpr_trail", "bos_trail", "ema_vwap",
+        "ifvg", "1015",
+    )
+    p3 = ("banknifty_30m_open_drive", "banknifty_30m_double_bottom")
+    if any(k in strat for k in p3):
+        return "[P3 LOW]", "⚠️ PRIORITY 3 (WEAK 2YR EDGE — Paper / Skip)"
+    if any(k in strat for k in p1):
+        return "[P1 HIGH]", "🔥 PRIORITY 1 (HIGH CONVICTION — Take)"
+    return "[P2 MED]", "⚡ PRIORITY 2 (MEDIUM — Take Selectively)"
+
+
 def _strategy_style(strat: str) -> str:
     if "ifvg" in strat:
         return "⚡ QUICK SCALP (+50pt fixed target)"
@@ -264,8 +278,10 @@ def log_trade(row: dict) -> None:
         except Exception:
             pass
 
+        prio_tag, prio_line = _strategy_priority(strat)
         lines = [
             f"{icon} BUY {side}  |  {sym}",
+            prio_line,
             _strategy_style(strat),
             "",
             f"💵 Opt Ask: {ask_f}   (LTP: {ltp_f} | Bid/Ask: {bid_f}/{ask_f})",
@@ -298,7 +314,8 @@ def log_trade(row: dict) -> None:
             f"📝 Strategy: {strat}",
         ]
         lines = [x for x in lines if x != "" or lines.count("") <= 2]
-    notify(f"[{act}] {sym} ({strat})", "\n".join(lines))
+    subj_prefix = f"{_strategy_priority(strat)[0]} " if act == "ENTRY" else ""
+    notify(f"{subj_prefix}[{act}] {sym} ({strat})", "\n".join(lines))
 
 
 @dataclass
