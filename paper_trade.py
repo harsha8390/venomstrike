@@ -947,6 +947,11 @@ def main():
                 me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
 
     print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY + BANKNIFTY, 09:15-15:20 IST).")
+    try:
+        import orderflow_absorption
+        orderflow_absorption.start_background_recorder(token, notify)
+    except Exception as e:
+        print(f"[WARN] Orderflow recorder skipped: {e}")
     last_hb = time_mod.monotonic()
     notify(
         "[ALIVE] Live Paper Trader Started",
