@@ -144,6 +144,8 @@ def _strategy_style(strat: str) -> str:
         return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
     if "order_block" in strat:
         return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
+    if "orb_2bar" in strat:
+        return "⚡ QUICK 2R TARGET (+ 15:15 EOD, 2026-Regime)"
     if "open_drive" in strat and "banknifty" in strat:
         return "⚡ QUICK 1.5R TARGET (+ 15:15 EOD)"
     if "nr7_orb" in strat and "banknifty" in strat:
@@ -578,6 +580,7 @@ class MarketLabEngine:
         self.cpr_bot: Optional[float] = None
         self.or15_h: Optional[float] = None
         self.or15_l: Optional[float] = None
+        self.orb_pend: Optional[str] = None
         self.day_bar_idx = 0
 
         # Swing / BOS / Order-block / Double-bottom state
@@ -605,6 +608,7 @@ class MarketLabEngine:
         self.cur_bar = None
         self.day_o = self.day_h = self.day_l = self.day_c = None
         self.or15_h = self.or15_l = None
+        self.orb_pend = None
         self.day_bar_idx = 0
         self.day_lows = []
         self.day_highs = []
@@ -732,6 +736,20 @@ class MarketLabEngine:
                 self.day_highs = []
                 return ("short", sl)
 
+        if self.rule == "orb_2bar" and k_idx >= 1 and self.or15_h is not None and self.or15_l is not None:
+            if self.orb_pend == "long" and c > self.or15_h and c > o:
+                self.orb_pend = None
+                return ("long", c - 0.75 * (c - self.or15_l))
+            if self.orb_pend == "short" and c < self.or15_l and c < o:
+                self.orb_pend = None
+                return ("short", c + 0.75 * (self.or15_h - c))
+            self.orb_pend = None
+            if ts.hour < 14:
+                if c > self.or15_h and c > o:
+                    self.orb_pend = "long"
+                elif c < self.or15_l and c < o:
+                    self.orb_pend = "short"
+
         return None
 
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool, token: str, contracts: list[dict]):
@@ -805,6 +823,9 @@ class MarketLabEngine:
             if self.exit_mode == "rr15":
                 tp_spot = c + 1.5 * r if direction == "long" else c - 1.5 * r
                 tp_desc = f"{tp_spot:.1f} (1.5R)"
+            elif self.exit_mode == "rr2":
+                tp_spot = c + 2.0 * r if direction == "long" else c - 2.0 * r
+                tp_desc = f"{tp_spot:.1f} (2R)"
             elif self.exit_mode == "rr3":
                 tp_spot = c + 3.0 * r if direction == "long" else c - 3.0 * r
                 tp_desc = f"{tp_spot:.1f} (3R)"
@@ -856,6 +877,7 @@ def main():
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
     ]
     ml_bnf_engines = [
         MarketLabEngine("banknifty_30m_open_drive", "open_drive", tf_min=30, exit_mode="rr15", step=100, lot_size=30),
@@ -925,7 +947,7 @@ def main():
         "[ALIVE] Live Paper Trader Started",
         f"✅ Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
         f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FIN: {fn_candles[-1][4]:.1f} | BNF: {bnf_candles[-1][4]:.1f}\n"
-        f"🧠 Active: 11 engines (3 existing + 8 MarketLab) | 3m polling until 15:22 IST.",
+        f"🧠 Active: 12 engines (3 existing + 8 MarketLab + sensex_15m_orb_2bar) | 3m polling until 15:22 IST.",
     )
     while True:
         now = dt.datetime.now()
