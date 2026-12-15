@@ -151,20 +151,41 @@ STRATEGY_EDGE = {
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
     "banknifty_30m_double_bottom": "⚠️ VERY WEAK 2YR EDGE: N=16 | 18.8% hit +0.5R | WR 31.2% | PF 0.32 — skip/paper only!",
+    "nifty_5m_nr7_orb": "📊 Edge (2yr): N=48 | 79.2% hit +0.5R | PF 2.39 — BE @ +0.6R -> 2.0R.",
+    "nifty_5m_pivot_r1": "📊 Edge (2yr): N=259 | 68.3% hit +0.5R | WR 47.5% | PF 1.23 — 2.0R target.",
+    "nifty_15m_or_low_sweep": "📊 Edge (2yr): N=99 | 72.7% hit +0.5R | PF 1.11 — BE @ +0.5R -> 1.5R.",
+    "nifty_5m_pdh_break": "📊 Edge (2yr): N=248 | 67.3% hit +0.5R | WR 44.8% | PF 1.08 — 2.0R target.",
+    "nifty_15m_bb_squeeze": "📊 Edge (2yr): N=58 | 67.2% hit +0.5R | PF 1.31 — BE @ +0.6R -> 2.0R.",
+    "nifty_5m_marubozu_hod": "📊 Edge (2yr): N=258 | 72.9% hit +0.5R | WR 43.0% | PF 1.06 — 2.0R target.",
+    "sensex_5m_nr7_orb": "📊 Edge (2yr): N=49 | 75.5% hit +0.5R | PF 1.74 — BE @ +0.5R -> 1.5R.",
+    "sensex_15m_nr7_orb": "📊 Edge (2yr): N=35 | 65.7% hit +0.5R | PF 1.73 — BE @ +0.6R -> 2.0R.",
+    "sensex_5m_pivot_r1": "📊 Edge (2yr): N=270 | 69.3% hit +0.5R | WR 47.0% | PF 1.21 — 2.0R target.",
+    "sensex_15m_or_low_sweep": "📊 Edge (2yr): N=95 | 63.2% hit +0.5R | WR 45.3% | PF 1.23 — 2.0R target.",
+    "sensex_5m_pdh_break": "📊 Edge (2yr): N=251 | 69.7% hit +0.5R | PF 1.20 — BE @ +0.6R -> 1.5R.",
+    "sensex_15m_bb_squeeze": "📊 Edge (2yr): N=59 | 59.3% hit +0.5R | WR 47.5% | PF 1.12 — 2.0R target.",
+    "sensex_15m_marubozu_hod": "📊 Edge (2yr): N=115 | 68.7% hit +0.5R | WR 62.6% | PF 1.12 — 0.8R quick scalp.",
 }
 
 
 def _strategy_style(strat: str) -> str:
     if "ifvg" in strat:
         return "⚡ QUICK SCALP (+50pt fixed target)"
+    if "marubozu" in strat and "sensex" in strat:
+        return "⚡ QUICK SCALP (0.8R fixed target)"
     if "1015" in strat:
         return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
     if "order_block" in strat:
         return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
     if "ema_vwap" in strat:
         return "⚡ MIDDAY 2R TARGET (11:30-14:00, 2yr PF 1.30)"
-    if "orb_2bar" in strat:
-        return "⚡ QUICK 2R TARGET (+ 15:15 EOD, 2026-Regime)"
+    if "orb_2bar" in strat or "pivot_r1" in strat or ("pdh_break" in strat and "nifty" in strat) or ("bb_squeeze" in strat and "sensex" in strat) or ("or_low_sweep" in strat and "sensex" in strat) or ("marubozu" in strat and "nifty" in strat):
+        return "⚡ 2.0R TARGET (+ 15:15 EOD)"
+    if "be05" in strat or ("or_low_sweep" in strat and "nifty" in strat) or ("nr7_orb" in strat and "sensex_5m" in strat):
+        return "🛡️ BE @ +0.5R -> 1.5R TARGET"
+    if ("pdh_break" in strat and "sensex" in strat):
+        return "🛡️ BE @ +0.6R -> 1.5R TARGET"
+    if ("nr7_orb" in strat and ("nifty_5m" in strat or "sensex_15m" in strat)) or ("bb_squeeze" in strat and "nifty" in strat):
+        return "🛡️ BE @ +0.6R -> 2.0R TARGET"
     if "open_drive" in strat and "banknifty" in strat:
         return "⚡ QUICK 1.5R TARGET (+ 15:15 EOD)"
     if "nr7_orb" in strat and "banknifty" in strat:
@@ -617,6 +638,20 @@ class MarketLabEngine:
         self.ob_long: Optional[tuple[float, float, int]] = None   # (hi, lo, born_idx)
         self.ob_short: Optional[tuple[float, float, int]] = None  # (hi, lo, born_idx)
 
+        # Intraday trend, pivots, BB squeeze, HOD/LOD state
+        self.ema20: Optional[float] = None
+        self.ema21: Optional[float] = None
+        self.ema50: Optional[float] = None
+        self.vwap_sum = 0.0
+        self.vwap_cnt = 0
+        self.pdh: Optional[float] = None
+        self.pdl: Optional[float] = None
+        self.r1: Optional[float] = None
+        self.s1: Optional[float] = None
+        self.hod: Optional[float] = None
+        self.lod: Optional[float] = None
+        self.prev_squeeze = False
+
         self.traded_today = False
         self.pos: Optional[dict] = None
 
@@ -626,16 +661,22 @@ class MarketLabEngine:
             self.daily_ranges.append(rng)
             if len(self.daily_ranges) >= 7:
                 self.is_nr7 = rng <= min(self.daily_ranges[-7:])
+            self.pdh, self.pdl = self.day_h, self.day_l
             pp = (self.day_h + self.day_l + self.day_c) / 3.0
             bc = (self.day_h + self.day_l) / 2.0
             tc = 2.0 * pp - bc
             self.cpr_top = max(tc, bc)
             self.cpr_bot = min(tc, bc)
+            self.r1 = 2.0 * pp - self.day_l
+            self.s1 = 2.0 * pp - self.day_h
         self.cur_bar = None
         self.day_o = self.day_h = self.day_l = self.day_c = None
         self.or15_h = self.or15_l = None
         self.orb_pend = None
         self.day_bar_idx = 0
+        self.vwap_sum = 0.0
+        self.vwap_cnt = 0
+        self.hod = self.lod = None
         self.day_lows = []
         self.day_highs = []
         self.ob_long = self.ob_short = None
@@ -645,6 +686,15 @@ class MarketLabEngine:
     def _on_tf_bar(self, ts: dt.datetime, o: float, h: float, l: float, c: float) -> Optional[tuple[str, float]]:
         tr = (h - l) if self.prev_c is None else max(h - l, abs(h - self.prev_c), abs(l - self.prev_c))
         self.atr = tr if self.atr is None else ((1.0 / 14.0) * tr + (13.0 / 14.0) * self.atr)
+        self.ema20 = c if self.ema20 is None else (2.0 / 21.0) * c + (19.0 / 21.0) * self.ema20
+        self.ema21 = c if self.ema21 is None else (2.0 / 22.0) * c + (20.0 / 22.0) * self.ema21
+        self.ema50 = c if self.ema50 is None else (2.0 / 51.0) * c + (49.0 / 51.0) * self.ema50
+        self.vwap_sum += (h + l + c) / 3.0
+        self.vwap_cnt += 1
+        vwap = self.vwap_sum / self.vwap_cnt
+        hod_prev, lod_prev = self.hod, self.lod
+        self.hod = h if self.hod is None else max(self.hod, h)
+        self.lod = l if self.lod is None else min(self.lod, l)
         prev_c_val = self.prev_c
         self.prev_c = c
         self.bars.append((ts, o, h, l, c))
@@ -667,10 +717,23 @@ class MarketLabEngine:
                 if self.swl != prev_swl:
                     self.day_lows = self.day_lows[-1:] + [self.swl]
 
-        if self.day_bar_idx == 0:
-            self.or15_h, self.or15_l = h, l
+        nb15 = max(1, 15 // self.tf_min)
+        if self.day_bar_idx < nb15:
+            self.or15_h = h if self.or15_h is None else max(self.or15_h, h)
+            self.or15_l = l if self.or15_l is None else min(self.or15_l, l)
         k_idx = self.day_bar_idx
         self.day_bar_idx += 1
+
+        # BB / Keltner squeeze state (updated every bar so prev_squeeze is causal)
+        was_squeeze = self.prev_squeeze
+        bbu = bbl = bbm = None
+        if len(self.bars) >= 20 and self.atr is not None:
+            closes20 = [x[4] for x in self.bars[-20:]]
+            bbm = sum(closes20) / 20.0
+            sd = (sum((x - bbm) ** 2 for x in closes20) / 19.0) ** 0.5
+            bbu, bbl = bbm + 2.0 * sd, bbm - 2.0 * sd
+            kcu, kcl = self.ema20 + 1.5 * self.atr, self.ema20 - 1.5 * self.atr
+            self.prev_squeeze = (bbu < kcu) and (bbl > kcl)
 
         if self.atr is None or self.atr <= 0 or prev_c_val is None or i < 3:
             return None
@@ -678,6 +741,8 @@ class MarketLabEngine:
         atr = self.atr
         rng = h - l
         body = abs(c - o)
+        trend_up = (c > vwap) and (self.ema21 > self.ema50)
+        trend_dn = (c < vwap) and (self.ema21 < self.ema50)
         low3 = min(self.low3)
         high3 = max(self.high3)
 
@@ -701,13 +766,53 @@ class MarketLabEngine:
                     return ("short", h)
 
         elif self.rule == "nr7_orb":
-            if not self.is_nr7 or self.or15_h is None or self.or15_l is None or k_idx == 0:
+            if not self.is_nr7 or self.or15_h is None or self.or15_l is None or k_idx < nb15:
                 return None
             mid = 0.5 * (self.or15_h + self.or15_l)
-            if c > self.or15_h and prev_c_val <= self.or15_h:
+            if c > self.or15_h and prev_c_val <= self.or15_h and (self.tf_min == 30 or trend_up):
                 return ("long", mid)
-            if c < self.or15_l and prev_c_val >= self.or15_l:
+            if c < self.or15_l and prev_c_val >= self.or15_l and (self.tf_min == 30 or trend_dn):
                 return ("short", mid)
+
+        elif self.rule == "pivot_r1":
+            if k_idx <= 0 or self.r1 is None or self.s1 is None:
+                return None
+            if trend_up and c > self.r1 and prev_c_val <= self.r1:
+                return ("long", low3 - 0.2 * atr)
+            if trend_dn and c < self.s1 and prev_c_val >= self.s1:
+                return ("short", high3 + 0.2 * atr)
+
+        elif self.rule == "pdh_break":
+            if k_idx <= 0 or self.pdh is None or self.pdl is None:
+                return None
+            if trend_up and c > self.pdh and prev_c_val <= self.pdh:
+                return ("long", low3 - 0.2 * atr)
+            if trend_dn and c < self.pdl and prev_c_val >= self.pdl:
+                return ("short", high3 + 0.2 * atr)
+
+        elif self.rule == "or_low_sweep":
+            if k_idx < nb15 or self.or15_h is None or self.or15_l is None:
+                return None
+            if trend_up and l < self.or15_l and c > self.or15_l:
+                return ("long", l - 0.1 * atr)
+            if trend_dn and h > self.or15_h and c < self.or15_h:
+                return ("short", h + 0.1 * atr)
+
+        elif self.rule == "bb_squeeze":
+            if not was_squeeze or bbu is None or bbl is None or bbm is None:
+                return None
+            if trend_up and c > bbu:
+                return ("long", bbm)
+            if trend_dn and c < bbl:
+                return ("short", bbm)
+
+        elif self.rule == "marubozu_hod":
+            if hod_prev is None or lod_prev is None or rng <= 1.2 * atr or body < 0.8 * rng:
+                return None
+            if trend_up and c > o and c > hod_prev:
+                return ("long", l)
+            if trend_dn and c < o and c < lod_prev:
+                return ("short", h)
 
         elif self.rule == "bos":
             if self.swh is not None and rng > 0 and body > 0.6 * rng:
@@ -817,6 +922,11 @@ class MarketLabEngine:
                 if p["be_hit"]:
                     tr_sl = (p["ext"] - 2.5 * self.atr) if is_l else (p["ext"] + 2.5 * self.atr)
                     p["sl"] = max(p["sl"], tr_sl) if is_l else min(p["sl"], tr_sl)
+            elif self.exit_mode in ("be05_rr15", "be06_rr15", "be06_rr2"):
+                be_mult = 0.5 if self.exit_mode == "be05_rr15" else 0.6
+                if not p["be_hit"] and ((is_l and h >= p["ent"] + be_mult * p["r"]) or (not is_l and l <= p["ent"] - be_mult * p["r"])):
+                    p["be_hit"] = True
+                    p["sl"] = max(p["sl"], p["ent"]) if is_l else min(p["sl"], p["ent"])
 
         if mins % self.tf_min == 0 or self.cur_bar is None:
             self.cur_bar = [ts, o, h, l, c]
@@ -846,12 +956,17 @@ class MarketLabEngine:
             sym_pfx = self.tag.split("_")[0].upper()
             sym = f"{sym_pfx}{con['expiry']}{int(con['strike_price'])}{opt}"
             tp_spot = None
-            if self.exit_mode == "rr15":
+            if self.exit_mode == "rr08":
+                tp_spot = c + 0.8 * r if direction == "long" else c - 0.8 * r
+                tp_desc = f"{tp_spot:.1f} (0.8R)"
+            elif self.exit_mode in ("rr15", "be05_rr15", "be06_rr15"):
                 tp_spot = c + 1.5 * r if direction == "long" else c - 1.5 * r
-                tp_desc = f"{tp_spot:.1f} (1.5R)"
-            elif self.exit_mode == "rr2":
+                be_note = "BE@0.5R->" if self.exit_mode == "be05_rr15" else ("BE@0.6R->" if self.exit_mode == "be06_rr15" else "")
+                tp_desc = f"{tp_spot:.1f} ({be_note}1.5R)"
+            elif self.exit_mode in ("rr2", "be06_rr2"):
                 tp_spot = c + 2.0 * r if direction == "long" else c - 2.0 * r
-                tp_desc = f"{tp_spot:.1f} (2R)"
+                be_note = "BE@0.6R->" if self.exit_mode == "be06_rr2" else ""
+                tp_desc = f"{tp_spot:.1f} ({be_note}2R)"
             elif self.exit_mode == "rr3":
                 tp_spot = c + 3.0 * r if direction == "long" else c - 3.0 * r
                 tp_desc = f"{tp_spot:.1f} (3R)"
@@ -1019,11 +1134,24 @@ def main():
         MarketLabEngine("nifty_1h_cpr_trail", "cpr_breakout", tf_min=60, exit_mode="trail", step=50, lot_size=65),
         MarketLabEngine("nifty_15m_open_drive", "open_drive", tf_min=15, exit_mode="trail", step=50, lot_size=65),
         MarketLabEngine("nifty_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="trail", step=50, lot_size=65),
+        MarketLabEngine("nifty_5m_nr7_orb", "nr7_orb", tf_min=5, exit_mode="be06_rr2", step=50, lot_size=65),
+        MarketLabEngine("nifty_5m_pivot_r1", "pivot_r1", tf_min=5, exit_mode="rr2", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_or_low_sweep", "or_low_sweep", tf_min=15, exit_mode="be05_rr15", step=50, lot_size=65),
+        MarketLabEngine("nifty_5m_pdh_break", "pdh_break", tf_min=5, exit_mode="rr2", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_bb_squeeze", "bb_squeeze", tf_min=15, exit_mode="be06_rr2", step=50, lot_size=65),
+        MarketLabEngine("nifty_5m_marubozu_hod", "marubozu_hod", tf_min=5, exit_mode="rr2", step=50, lot_size=65),
     ]
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_5m_nr7_orb", "nr7_orb", tf_min=5, exit_mode="be05_rr15", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="be06_rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_5m_pivot_r1", "pivot_r1", tf_min=5, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_or_low_sweep", "or_low_sweep", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_5m_pdh_break", "pdh_break", tf_min=5, exit_mode="be06_rr15", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_bb_squeeze", "bb_squeeze", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_marubozu_hod", "marubozu_hod", tf_min=15, exit_mode="rr08", step=100, lot_size=20),
     ]
     ml_bnf_engines = [
         MarketLabEngine("banknifty_30m_open_drive", "open_drive", tf_min=30, exit_mode="rr15", step=100, lot_size=30),
