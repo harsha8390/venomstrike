@@ -66,7 +66,7 @@ def notify(title: str, body: str) -> None:
             print(f"[WARN] Telegram failed: {e}")
 
 
-def fetch_mcx_goldm() -> tuple[dict, list[dict]]:
+def fetch_mcx_instrument(prefix: str) -> tuple[dict, list[dict]]:
     req = urllib.request.Request(
         "https://assets.upstox.com/market-quote/instruments/exchange/MCX.json.gz",
         headers={"User-Agent": "Mozilla/5.0"},
@@ -76,16 +76,20 @@ def fetch_mcx_goldm() -> tuple[dict, list[dict]]:
     now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
     futs = [
         x for x in data
-        if (x.get("name") == "GOLDM" or str(x.get("trading_symbol", "")).startswith("GOLDM "))
+        if (x.get("name") == prefix or str(x.get("trading_symbol", "")).startswith(prefix + " "))
         and x.get("instrument_type") == "FUT" and int(x.get("expiry", 0)) > now_ms
     ]
     futs.sort(key=lambda x: int(x.get("expiry", 0)))
     opts = [
         x for x in data
-        if (x.get("name") == "GOLDM" or str(x.get("trading_symbol", "")).startswith("GOLDM "))
+        if (x.get("name") == prefix or str(x.get("trading_symbol", "")).startswith(prefix + " "))
         and x.get("instrument_type") in ("CE", "PE") and int(x.get("expiry", 0)) > now_ms
     ]
     return futs[0], opts
+
+
+def fetch_mcx_goldm() -> tuple[dict, list[dict]]:
+    return fetch_mcx_instrument("GOLDM")
 
 
 def fetch_bars(
@@ -396,6 +400,7 @@ def run_15m_bos_replay(
 def run_15m_sweep_replay(
     bars_15m: list[tuple[dt.datetime, float, float, float, float]],
     vols_15m: list[float],
+    mode: str = "swing",
 ) -> tuple[dt.datetime, dict | None, float, tuple | None]:
     last_bar_ts = bars_15m[-1][0]
     last_close = bars_15m[-1][4]
@@ -404,6 +409,7 @@ def run_15m_sweep_replay(
     atr15 = None
     prev_c = None
     cur_day = None
+    day_hi = day_lo = pdh = pdl = None
 
     for i, (ts, o, h, l, c) in enumerate(bars_15m):
         day = ts.date()
@@ -413,7 +419,12 @@ def run_15m_sweep_replay(
                 if ts == last_bar_ts:
                     latest_event = ("EXIT", pos, c, pnl, "day_reset")
                 pos = None
+            if day_hi is not None:
+                pdh, pdl = day_hi, day_lo
             cur_day = day
+            day_hi, day_lo = h, l
+        else:
+            day_hi, day_lo = max(day_hi, h), min(day_lo, l)
 
         tr = (h - l) if prev_c is None else max(h - l, abs(h - prev_c), abs(l - prev_c))
         atr15 = tr if atr15 is None else (13.0 * atr15 + tr) / 14.0
@@ -444,22 +455,27 @@ def run_15m_sweep_replay(
         if pos is None and i >= 20 and len(vols_15m) == len(bars_15m) and atr15 and atr15 > 0 and 10 <= ts.hour < 22:
             avg_v = sum(vols_15m[i - 10 : i]) / 10.0
             if avg_v > 0 and vols_15m[i] >= 1.5 * avg_v:
-                hi20 = max(x[2] for x in bars_15m[i - 20 : i])
-                lo20 = min(x[3] for x in bars_15m[i - 20 : i])
-                if h > hi20 and c < hi20 and c < o:
+                if mode == "pdh_pdl":
+                    if pdh is None or pdl is None:
+                        continue
+                    hi_l, lo_l = pdh, pdl
+                else:
+                    hi_l = max(x[2] for x in bars_15m[i - 20 : i])
+                    lo_l = min(x[3] for x in bars_15m[i - 20 : i])
+                if h > hi_l and c < hi_l and c < o:
                     sl = h + 0.2 * atr15
                     r = sl - c
                     if r > 0.2 * atr15:
                         pos = {"dir": -1, "opt": "PE", "ent": c, "sl": sl, "tp": c - 2.0 * r, "ts": ts}
                         if ts == last_bar_ts:
-                            latest_event = ("ENTRY", pos, c, 0.0, "sweep15_absorb_2r")
-                elif l < lo20 and c > lo20 and c > o:
+                            latest_event = ("ENTRY", pos, c, 0.0, f"{mode}_absorb_2r")
+                elif l < lo_l and c > lo_l and c > o:
                     sl = l - 0.2 * atr15
                     r = c - sl
                     if r > 0.2 * atr15:
                         pos = {"dir": 1, "opt": "CE", "ent": c, "sl": sl, "tp": c + 2.0 * r, "ts": ts}
                         if ts == last_bar_ts:
-                            latest_event = ("ENTRY", pos, c, 0.0, "sweep15_absorb_2r")
+                            latest_event = ("ENTRY", pos, c, 0.0, f"{mode}_absorb_2r")
 
     return (last_bar_ts, pos, last_close, latest_event)
 
@@ -482,6 +498,8 @@ def _build_conviction_notes(
     don10 = positions.get("DON10")
     if tag == "SWEEP15":
         notes.append("🔥 ABSORPTION SWEEP: 15m 20-bar liquidity sweep + >=1.5x vol (115d PF 1.40, 2R target).")
+    elif tag == "PDH_SWEEP15":
+        notes.append("🔥 SILVER PDH/PDL SWEEP: 15m PDH/PDL liquidity sweep + >=1.5x vol (7m PF 1.65, WR 49.1%, 2R target).")
     elif tf_label == "15m":
         if bar_ts.hour >= 18:
             notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
@@ -518,6 +536,10 @@ def _dispatch_alerts(
     events: list[tuple[str, tuple]],
     positions: dict[str, dict | None],
     vol_ratio: float | None = None,
+    asset_tag: str = "GOLD",
+    lot_mult: float = 10.0,
+    unit_lbl: str = "GOLDM 100g",
+    sym_lbl: str = "GOLDM",
 ) -> None:
     if not events:
         return
@@ -557,7 +579,7 @@ def _dispatch_alerts(
                 if (opt_ref_px > 0 and "tp" in p_info and act == "ENTRY")
                 else spot_tgt_txt
             )
-            lot_cost = opt_ref_px * 10.0
+            lot_cost = opt_ref_px * lot_mult
             if act == "REENTRY":
                 vr = vol_ratio if vol_ratio is not None else 0.0
                 tier_lbl = "1.5x+" if reason == "1.5x" else "1.2x+"
@@ -565,27 +587,27 @@ def _dispatch_alerts(
                     f"🔥 HIGH-VOL 15m BREAKOUT ({tier_lbl}): {vr:.2f}x avg volume + fresh 2H break.\n"
                     f"✅ Aligned with open {tag} 1H trend (started {p_info['ts'].strftime('%d-%b %H:%M')})."
                 )
-                title = f"[GOLD RE-ENTRY {tier_lbl}][{tag}] {osym} ({opt_type})"
+                title = f"[{asset_tag} RE-ENTRY {tier_lbl}][{tag}] {osym} ({opt_type})"
             else:
                 notes = _build_conviction_notes(tag, p_info, bar_ts, tf_label, positions, vol_ratio=vol_ratio)
-                title = f"[GOLD ENTRY][{tag}] {osym} ({opt_type})"
+                title = f"[{asset_tag} ENTRY][{tag}] {osym} ({opt_type})"
             body = (
                 f"{dir_emoji} BUY {opt_type}  |  {osym}\n"
                 f"{style}\n\n"
                 f"💵 Opt Ask: {oask}   (LTP: {oltp} | Bid/Ask: {obid}/{oask})\n"
-                f"📦 ~Rs {lot_cost:,.0f} / lot (GOLDM 100g)\n\n"
-                f"🎯 Opt Target: {opt_tp_str}   (GOLDM: {spot_tgt_txt})\n"
-                f"🛑 Opt SL:     {opt_sl_str}   (GOLDM: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts)\n\n"
-                f"📊 GOLDM Now: {ltp} ({tf_label} Close: {px:.1f})  |  🕒 {bar_ts.strftime('%H:%M')}\n\n"
+                f"📦 ~Rs {lot_cost:,.0f} / lot ({unit_lbl})\n\n"
+                f"🎯 Opt Target: {opt_tp_str}   ({sym_lbl}: {spot_tgt_txt})\n"
+                f"🛑 Opt SL:     {opt_sl_str}   ({sym_lbl}: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts)\n\n"
+                f"📊 {sym_lbl} Now: {ltp} ({tf_label} Close: {px:.1f})  |  🕒 {bar_ts.strftime('%H:%M')}\n\n"
                 f"🧠 Setup Check:\n{notes}"
             )
         else:
             res_emoji = "✅" if pnl_pts > 0 else "❌"
-            title = f"[GOLD EXIT][{tag}] {fut['trading_symbol']} ({reason})"
+            title = f"[{asset_tag} EXIT][{tag}] {fut['trading_symbol']} ({reason})"
             body = (
                 f"{res_emoji} EXIT ({reason})  |  {tag}\n\n"
-                f"💰 GOLDM Exit: {px:.1f}  |  Move: {pnl_pts:+.1f} pts\n"
-                f"💵 Est. Futures Eq: 2 lots GOLDM=Rs{pnl_pts*20:+,.0f} | 2 lots GOLDTEN=Rs{pnl_pts*2:+,.0f}\n\n"
+                f"💰 {sym_lbl} Exit: {px:.1f}  |  Move: {pnl_pts:+.1f} pts\n"
+                f"💵 Est. Futures Eq (1 lot {sym_lbl}): Rs {pnl_pts*lot_mult:+,.0f}\n\n"
                 f"📊 Option Now: {osym} | LTP: {oltp} (Bid/Ask: {obid}/{oask})"
             )
         print(f"{title}\n{body}")
@@ -600,6 +622,10 @@ def eval_once(
     last_seen_1h: dt.datetime | None = None,
     last_seen_15m: dt.datetime | None = None,
     reentry_sent: set[tuple[str, dt.datetime, str]] | None = None,
+    asset_tag: str = "GOLD",
+    lot_mult: float = 10.0,
+    unit_lbl: str = "GOLDM 100g",
+    sym_lbl: str = "GOLDM",
 ) -> tuple[dt.datetime, dt.datetime, dict[str, dict | None], float]:
     vol_ratios: dict[str, float] = {}
     bars_1h, bars_15m = fetch_bars(token, fut["instrument_key"], days_back=25, vol_out=vol_ratios)
@@ -622,24 +648,31 @@ def eval_once(
         if ev is not None:
             events_1h.append((tag, ev))
 
-    for tag, mode in [("PDH15", "pdh"), ("PIV15", "pivot")]:
-        _, pos, _, ev = run_15m_level_replay(bars_15m, mode)
-        positions[tag] = pos
-        print(f"[{tag}] 15m {last_15m_ts} | Open: {pos} | Event: {ev}")
-        if ev is not None:
-            events_15m.append((tag, ev))
+    if asset_tag == "GOLD":
+        for tag, mode in [("PDH15", "pdh"), ("PIV15", "pivot")]:
+            _, pos, _, ev = run_15m_level_replay(bars_15m, mode)
+            positions[tag] = pos
+            print(f"[{asset_tag}][{tag}] 15m {last_15m_ts} | Open: {pos} | Event: {ev}")
+            if ev is not None:
+                events_15m.append((tag, ev))
 
-    _, pos_bos, _, ev_bos = run_15m_bos_replay(bars_15m)
-    positions["BOS15"] = pos_bos
-    print(f"[BOS15] 15m {last_15m_ts} | Open: {pos_bos} | Event: {ev_bos}")
-    if ev_bos is not None:
-        events_15m.append(("BOS15", ev_bos))
+        _, pos_bos, _, ev_bos = run_15m_bos_replay(bars_15m)
+        positions["BOS15"] = pos_bos
+        print(f"[{asset_tag}][BOS15] 15m {last_15m_ts} | Open: {pos_bos} | Event: {ev_bos}")
+        if ev_bos is not None:
+            events_15m.append(("BOS15", ev_bos))
 
-    _, pos_sw, _, ev_sw = run_15m_sweep_replay(bars_15m, vol_ratios.get("15m_vols", []))
-    positions["SWEEP15"] = pos_sw
-    print(f"[SWEEP15] 15m {last_15m_ts} | Open: {pos_sw} | Event: {ev_sw}")
-    if ev_sw is not None:
-        events_15m.append(("SWEEP15", ev_sw))
+        _, pos_sw, _, ev_sw = run_15m_sweep_replay(bars_15m, vol_ratios.get("15m_vols", []), mode="swing")
+        positions["SWEEP15"] = pos_sw
+        print(f"[{asset_tag}][SWEEP15] 15m {last_15m_ts} | Open: {pos_sw} | Event: {ev_sw}")
+        if ev_sw is not None:
+            events_15m.append(("SWEEP15", ev_sw))
+    else:
+        _, pos_sw, _, ev_sw = run_15m_sweep_replay(bars_15m, vol_ratios.get("15m_vols", []), mode="pdh_pdl")
+        positions["PDH_SWEEP15"] = pos_sw
+        print(f"[{asset_tag}][PDH_SWEEP15] 15m {last_15m_ts} | Open: {pos_sw} | Event: {ev_sw}")
+        if ev_sw is not None:
+            events_15m.append(("PDH_SWEEP15", ev_sw))
 
     vr15 = vol_ratios.get("15m", 0.0)
     if len(bars_15m) >= 9 and vr15 >= 1.2:
@@ -662,9 +695,9 @@ def eval_once(
 
     if send_alerts:
         if last_seen_1h is None or last_1h_ts > last_seen_1h:
-            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions, vol_ratio=vol_ratios.get("1H"))
+            _dispatch_alerts(token, fut, opts, last_1h_ts, "1H", events_1h, positions, vol_ratio=vol_ratios.get("1H"), asset_tag=asset_tag, lot_mult=lot_mult, unit_lbl=unit_lbl, sym_lbl=sym_lbl)
         if last_seen_15m is None or last_15m_ts > last_seen_15m:
-            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m, positions, vol_ratio=vol_ratios.get("15m"))
+            _dispatch_alerts(token, fut, opts, last_15m_ts, "15m", events_15m, positions, vol_ratio=vol_ratios.get("15m"), asset_tag=asset_tag, lot_mult=lot_mult, unit_lbl=unit_lbl, sym_lbl=sym_lbl)
     return (last_1h_ts, last_15m_ts, positions, last_close)
 
 
@@ -676,9 +709,15 @@ def main():
 
     token = load_token()
     fut, opts = fetch_mcx_goldm()
+    ag_fut, ag_opts = fetch_mcx_instrument("SILVERM")
     reentry_sent: set[tuple[str, dt.datetime, str]] = set()
+    ag_reentry: set[tuple[str, dt.datetime, str]] = set()
     seen_1h, seen_15m, positions, last_c = eval_once(
         token, fut, opts, send_alerts=not args.test_run, reentry_sent=reentry_sent
+    )
+    ag_1h, ag_15m, ag_pos, ag_c = eval_once(
+        token, ag_fut, ag_opts, send_alerts=not args.test_run, reentry_sent=ag_reentry,
+        asset_tag="SILVER", lot_mult=5.0, unit_lbl="SILVERM 5kg", sym_lbl="SILVERM",
     )
 
     if args.test_run or not args.loop:
@@ -687,17 +726,17 @@ def main():
     start_mono = time_mod.monotonic()
     last_hb = start_mono
     notify(
-        f"[GOLD ALIVE] {fut['trading_symbol']} Watcher Started",
+        f"[MCX ALIVE] {fut['trading_symbol']} & {ag_fut['trading_symbol']} Started",
         f"✅ Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
-        f"💰 Last 15m ({seen_15m.strftime('%H:%M')}): {last_c:.1f}\n"
-        f"📌 Open Positions:\n{fmt_positions(positions)}",
+        f"💰 GOLDM ({seen_15m.strftime('%H:%M')}): {last_c:.1f} | SILVERM: {ag_c:.1f}\n"
+        f"📌 GOLDM:\n{fmt_positions(positions)}\n📌 SILVERM:\n{fmt_positions(ag_pos)}",
     )
 
     while True:
         now = dt.datetime.now(IST)
         if now.time() >= dt.time(23, 10) or (time_mod.monotonic() - start_mono) >= 345 * 60:
             notify(
-                f"[GOLD CLOSED] {fut['trading_symbol']} Watcher Done",
+                f"[MCX CLOSED] {fut['trading_symbol']} & {ag_fut['trading_symbol']} Done",
                 f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nSession finished cleanly.",
             )
             break
@@ -707,27 +746,31 @@ def main():
         time_mod.sleep(min(secs, 1800))
         try:
             cur_1h, cur_15m, positions, last_c = eval_once(
-                token,
-                fut,
-                opts,
-                send_alerts=True,
-                last_seen_1h=seen_1h,
-                last_seen_15m=seen_15m,
-                reentry_sent=reentry_sent,
+                token, fut, opts, send_alerts=True, last_seen_1h=seen_1h, last_seen_15m=seen_15m, reentry_sent=reentry_sent,
             )
             if cur_1h > seen_1h:
                 seen_1h = cur_1h
             if cur_15m > seen_15m:
                 seen_15m = cur_15m
+
+            c_ag_1h, c_ag_15m, ag_pos, ag_c = eval_once(
+                token, ag_fut, ag_opts, send_alerts=True, last_seen_1h=ag_1h, last_seen_15m=ag_15m, reentry_sent=ag_reentry,
+                asset_tag="SILVER", lot_mult=5.0, unit_lbl="SILVERM 5kg", sym_lbl="SILVERM",
+            )
+            if c_ag_1h > ag_1h:
+                ag_1h = c_ag_1h
+            if c_ag_15m > ag_15m:
+                ag_15m = c_ag_15m
+
             if (time_mod.monotonic() - last_hb) >= 5400:
                 last_hb = time_mod.monotonic()
                 notify(
-                    f"[GOLD HEARTBEAT] {fut['trading_symbol']}",
-                    f"💓 Time: {dt.datetime.now(IST).strftime('%H:%M IST')} | Last 15m: {last_c:.1f}\n"
-                    f"📌 Open Positions:\n{fmt_positions(positions)}",
+                    f"[MCX HEARTBEAT] GOLDM & SILVERM",
+                    f"💓 Time: {dt.datetime.now(IST).strftime('%H:%M IST')} | GOLDM: {last_c:.1f} | SILVERM: {ag_c:.1f}\n"
+                    f"📌 GOLDM:\n{fmt_positions(positions)}\n📌 SILVERM:\n{fmt_positions(ag_pos)}",
                 )
         except Exception as e:
-            print(f"[WARN] Gold poll error: {e}")
+            print(f"[WARN] MCX poll error: {e}")
 
 
 if __name__ == "__main__":
