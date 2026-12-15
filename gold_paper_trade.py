@@ -515,7 +515,10 @@ def _build_conviction_notes(
     else:
         if 14 <= bar_ts.hour <= 16:
             notes.append("⚠️ PRE-US ENTRY (14:00-16:00 IST): Expect US-open spike/bounce around 18:00-19:00; size 1 lot.")
-        notes.append("✅ 1H Trend Signal (2yr PF 1.51-1.80, holds multi-day with 2.5x ATR trail).")
+        if tag == "DON20":
+            notes.append("📊 Edge: 68–73% hit +0.5R | 56–59% hit +1.0R | PF 1.78–1.90 — move SL to cost @ +0.8R–1.0R!")
+        else:
+            notes.append("📊 Edge: 68–70% hit +0.5R | 53.5% hit +1.0R | PF 1.49–1.58 — move SL to cost @ +0.8R–1.0R!")
 
     if vol_ratio is not None:
         if vol_ratio >= 1.5:

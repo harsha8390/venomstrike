@@ -140,6 +140,20 @@ def notify(title: str, body: str) -> None:
             print(f"[WARN] Email alert failed: {e}")
 
 
+STRATEGY_EDGE = {
+    "sensex_15m_order_block": "📊 Edge (2yr): 66.4% hit +0.5R | WR 49.0% | PF 1.48 — lock BE @ +0.6R.",
+    "nifty_1h_cpr_trail": "📊 Edge (2yr): 39.2% hit +0.5R | WR 54.1% | PF 1.36 — trail/EOD hold.",
+    "sensex_1h_bos_trail": "📊 Edge (2yr): 19.1% hit +0.5R | WR 53.7% | PF 1.36 — trail/EOD hold.",
+    "banknifty_30m_nr7_orb": "📊 Edge (2yr): 68.5% hit +0.5R | WR 50.0% | PF 1.37 — lock BE @ +0.6R.",
+    "nifty_15m_nr7_orb": "📊 Edge (2yr): 67.7% hit +0.5R | WR 49.2% | PF 1.27 — lock BE @ +0.6R.",
+    "sensex_fut_5m_ema_vwap": "📊 Edge (2yr): Midday 11:30-14:00 | WR 48.3% | PF 1.30 — 2R target.",
+    "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
+    "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
+    "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
+    "banknifty_30m_double_bottom": "⚠️ VERY WEAK 2YR EDGE: N=16 | 18.8% hit +0.5R | WR 31.2% | PF 0.32 — skip/paper only!",
+}
+
+
 def _strategy_style(strat: str) -> str:
     if "ifvg" in strat:
         return "⚡ QUICK SCALP (+50pt fixed target)"
@@ -243,6 +257,8 @@ def log_trade(row: dict) -> None:
             f"📝 Strategy: {strat}",
         ]
         setup_lines = [row["wick_note"]] if row.get("wick_note") else []
+        if strat in STRATEGY_EDGE:
+            setup_lines.append(STRATEGY_EDGE[strat])
         if ts_str[11:16] < "09:45":
             setup_lines.append("⚠️ EARLY SESSION (<09:45 IST): High opening whipsaw risk — watch for [TRAP WARNING] snap-back.")
         if "orb_2bar" in strat:
