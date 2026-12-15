@@ -159,6 +159,29 @@ def _wick_check_note(o: float, h: float, l: float, c: float, is_long: bool) -> s
     return f"✅ STRONG CLOSE: {wick*100:.0f}% wick (<=35% — clean close)."
 
 
+def _check_post_entry_trap(p: dict, strat_tag: str, ts: dt.datetime, o: float, c: float, token: str) -> None:
+    p["bars_since"] = p.get("bars_since", 0) + 1
+    if p.get("trap_warned") or p["bars_since"] > 3:
+        return
+    ent = p.get("entry_spot") or p.get("ent") or 0.0
+    if ent <= 0:
+        return
+    is_l = p["dir"] == "long"
+    trapped = (is_l and c < ent and c < o) or (not is_l and c > ent and c > o)
+    if not trapped:
+        return
+    p["trap_warned"] = True
+    ltp, bid, _ = fetch_quote(token, p["key"])
+    notify(
+        f"[TRAP WARNING] {p['symbol']} ({strat_tag})",
+        f"⚠️ FAILED BREAKOUT / TRAP DETECTED ({p['bars_since']*5}m after entry)\n\n"
+        f"💵 Opt Bid: {bid}   (LTP: {ltp} | Entry Ask: {p.get('entry_ask', 0)})\n"
+        f"📊 Spot Now: {c:.1f}  vs  Entry Spot: {ent:.1f}\n"
+        f"🛑 Strategy SL: {p['sl']:.1f}  |  🕒 {ts.strftime('%H:%M')}\n\n"
+        f"💡 Price snapped back across entry — consider tightening SL or exiting early.",
+    )
+
+
 def log_trade(row: dict) -> None:
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
     exists = os.path.exists(LEDGER)
@@ -336,6 +359,8 @@ class Ifvg50ptEngine:
                            "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
                            "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
                 self.pos = None
+                return
+            _check_post_entry_trap(self.pos, "ifvg_v2_50pt_SL120", ts, o, c, token)
             return
 
         if not (dt.time(9, 20) <= ts.time() <= dt.time(14, 0)) or not self.r5_hi or not self.r5_lo:
@@ -374,7 +399,7 @@ class Ifvg50ptEngine:
                     ltp, bid, ask = fetch_quote(token, con["instrument_key"])
                     sym = f"NIFTY{con['expiry']}{int(con['strike_price'])}{opt}"
                     self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": d_str,
-                                "sl": sl, "tgt": tgt, "entry_ltp": ltp, "entry_ask": ask}
+                                "sl": sl, "tgt": tgt, "entry_spot": c, "entry_ltp": ltp, "entry_ask": ask}
                     print(f"[PAPER ENTRY] {ts} ifvg_v2_50pt BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} (spread={ask-bid:.2f}) SL={sl:.1f} Tgt={tgt:.1f}")
                     log_trade({"strategy": "ifvg_v2_50pt_SL120", "side": opt, "symbol": sym,
                                "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
@@ -456,6 +481,8 @@ class Index1015Bb15Engine:
                            "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
                 self.pos = None
                 return
+
+            _check_post_entry_trap(p, self.tag, ts, o, c, token)
 
             if not p["t1_hit"] and ((is_l and h >= p["entry_spot"] + p["t1_pts"]) or (not is_l and l <= p["entry_spot"] - p["t1_pts"])):
                 ltp, bid, ask = fetch_quote(token, p["key"])
@@ -736,6 +763,8 @@ class MarketLabEngine:
                            "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
                 self.pos = None
                 return
+
+            _check_post_entry_trap(p, self.tag, ts, o, c, token)
 
             if self.exit_mode == "trail" and self.atr:
                 if not p["be_hit"] and ((is_l and h >= p["ent"] + p["r"]) or (not is_l and l <= p["ent"] - p["r"])):
