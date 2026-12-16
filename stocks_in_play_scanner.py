@@ -1,9 +1,9 @@
 """Live Morning 'Stocks in Play' Scanner (09:15 - 11:05 IST) for ALL NSE F&O Stocks (~218).
 
 Runs the 3 setups verified profitable in BOTH 2025 and 2026 (net of 0.127% MIS costs):
-  1. GapUp2%_ORB15_Long    (2025 PF 1.95, 2026 PF 1.45, 2.0R target)
+  1. GapUp2%_ORB5_Long     (2025 PF 2.18, 2026 PF 1.53, 2.0R target)
   2. GapDn2%_VWAP_Rev_Long (2025 PF 1.71, 2026 PF 1.45, 2.0R target)
-  3. RVOL3x_ORB15_Long     (2025 PF 1.06, 2026 PF 1.57, 2.0R target)
+  3. RVOL3x_ORB5_Long      (2025 PF 1.04, 2026 PF 1.53, 2.0R target)
 """
 import argparse
 import datetime as dt
@@ -184,8 +184,7 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         return []
 
     gap_pct = (bars[0][1] / info["prev_close"] - 1.0) * 100.0
-    or15_h = max(b[2] for b in bars[:3]) if len(bars) >= 3 else None
-    or15_l = min(b[3] for b in bars[:3]) if len(bars) >= 3 else None
+    or5_h, or5_l = bars[0][2], bars[0][3]
 
     cv = 0.0
     tp_vol = 0.0
@@ -209,11 +208,11 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     mins = ts.hour * 60 + ts.minute
 
     hits = []
-    # 1. GapUp2%_ORB15_Long (09:30 - 10:30)
-    if or15_h is not None and k >= 3 and mins <= 630 and gap_pct >= 2.0 and c > or15_h and pc <= or15_h:
-        sl = 0.5 * (or15_h + or15_l)
+    # 1. GapUp2%_ORB5_Long (09:20 - 10:30)
+    if k >= 1 and mins <= 630 and gap_pct >= 2.0 and c > or5_h and pc <= or5_h:
+        sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (2025: 1.95 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "GapUp2%_ORB5_Long", "pf": "1.80 (2025: 2.18 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     # 2. GapDn2%_VWAP_Rev_Long (09:20 - 10:30)
     if k >= 1 and mins <= 630 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
@@ -221,11 +220,11 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "pf": "1.52 (2025: 1.71 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 3. RVOL3x_ORB15_Long (09:30 - 11:00)
-    if or15_h is not None and k >= 3 and mins <= 660 and rvol >= 3.0 and c > or15_h and pc <= or15_h and c > vwap:
-        sl = 0.5 * (or15_h + or15_l)
+    # 3. RVOL3x_ORB5_Long (09:20 - 11:00)
+    if k >= 1 and mins <= 660 and rvol >= 3.0 and c > or5_h and pc <= or5_h and c > vwap:
+        sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB15_Long", "pf": "1.31 (2025: 1.06 | 2026: 1.57)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "RVOL3x_ORB5_Long", "pf": "1.27 (2025: 1.04 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     return hits
 
