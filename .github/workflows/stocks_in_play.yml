@@ -1,0 +1,50 @@
+name: Stocks in Play Morning Scanner
+
+on:
+  schedule:
+    # Off-peak primary (09:12 IST = 03:42 UTC) + backup (09:18 IST = 03:48 UTC), Mon-Fri
+    - cron: '42 3 * * 1-5'
+    - cron: '48 3 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Skip if another run is already active
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['REPO']}/actions/workflows/stocks_in_play.yml/runs?status=in_progress&per_page=5",
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+          )
+          with urllib.request.urlopen(req, timeout=15) as r:
+              runs = json.load(r).get("workflow_runs", [])
+          others = [x for x in runs if str(x["id"]) != os.environ["RUN_ID"]]
+          if others:
+              print(f"Already running (run #{others[0]['run_number']}); skipping backup.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("skip=true\n")
+          PY
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          python-version: '3.11'
+      - name: Run Stocks-in-Play Scanner (09:20-11:05 IST)
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          TZ: Asia/Kolkata
+          UPSTOX_TOKEN: ${{ secrets.UPSTOX_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -u stocks_in_play_scanner.py
