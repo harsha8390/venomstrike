@@ -28,7 +28,7 @@ STOCKS_50 = [
 ]
 
 
-def resolve_nse_eq_keys(symbols: list[str]) -> dict[str, str]:
+def load_nse_instruments(symbols: list[str]) -> tuple[dict[str, str], dict[str, list[dict]]]:
     req = urllib.request.Request(
         "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
         headers={"User-Agent": "Mozilla/5.0"},
@@ -36,13 +36,51 @@ def resolve_nse_eq_keys(symbols: list[str]) -> dict[str, str]:
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(gzip.decompress(resp.read()).decode("utf-8"))
     target = set(symbols)
-    out = {}
+    eq_keys: dict[str, str] = {}
+    ce_map: dict[str, list[dict]] = {}
     for row in data:
-        if row.get("segment") == "NSE_EQ" and row.get("instrument_type") == "EQ":
-            tsym = row.get("trading_symbol")
-            if tsym in target:
-                out[tsym] = row["instrument_key"]
-    return out
+        seg = row.get("segment")
+        tsym = row.get("trading_symbol")
+        if seg == "NSE_EQ" and row.get("instrument_type") == "EQ" and tsym in target:
+            eq_keys[tsym] = row["instrument_key"]
+        elif seg == "NSE_FO" and row.get("instrument_type") == "CE":
+            und = row.get("underlying_symbol")
+            if und in target:
+                exp_ms = row.get("expiry")
+                if not exp_ms:
+                    continue
+                exp_dt = dt.datetime.fromtimestamp(exp_ms / 1000.0, tz=IST).date()
+                ce_map.setdefault(und, []).append({
+                    "key": row["instrument_key"],
+                    "symbol": tsym,
+                    "strike": float(row["strike_price"]),
+                    "expiry": exp_dt,
+                    "lot": int(row.get("lot_size") or 1),
+                })
+    return eq_keys, ce_map
+
+
+def pick_atm_ce(ce_list: list[dict], spot: float, today: dt.date) -> dict | None:
+    cands = [c for c in ce_list if c["expiry"] > today] or [c for c in ce_list if c["expiry"] >= today]
+    if not cands:
+        return None
+    nearest_exp = min(c["expiry"] for c in cands)
+    exp_cands = [c for c in cands if c["expiry"] == nearest_exp]
+    return min(exp_cands, key=lambda c: abs(c["strike"] - spot))
+
+
+def fetch_opt_quote(token: str, ikey: str) -> tuple[float, float, float]:
+    qk = urllib.parse.quote(ikey, safe="")
+    try:
+        data = api_get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={qk}", token).get("data", {})
+        q = next(iter(data.values()), {}) if isinstance(data, dict) else {}
+        ltp = float(q.get("last_price") or 0.0)
+        depth = q.get("depth") or {}
+        bid = float((depth.get("buy") or [{}])[0].get("price") or ltp)
+        ask = float((depth.get("sell") or [{}])[0].get("price") or ltp)
+        return ltp, bid, ask
+    except Exception:
+        return 0.0, 0.0, 0.0
 
 
 def parse_candles(raw: list) -> list[tuple[dt.datetime, float, float, float, float, float]]:
@@ -149,7 +187,7 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     return hits
 
 
-def format_alert(sym: str, hit: dict, capital: float = 20000.0) -> tuple[str, str]:
+def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: float = 20000.0) -> tuple[str, str]:
     e, sl = hit["entry"], hit["sl"]
     r = e - sl
     tgt = e + 2.0 * r
@@ -161,14 +199,38 @@ def format_alert(sym: str, hit: dict, capital: float = 20000.0) -> tuple[str, st
     risk_rs = qty * r
     tgt_rs = qty * 2.0 * r
 
+    opt_block = ""
+    if opt_info:
+        ltp, bid, ask = opt_info["ltp"], opt_info["bid"], opt_info["ask"]
+        ref = ask if ask > 0 else ltp
+        if ref > 0:
+            delta = 0.50
+            opt_sl = max(0.5, ref - r * delta)
+            opt_tgt = ref + 2.0 * r * delta
+            lot_cost = ref * opt_info["lot"]
+            spread_pct = ((ask - bid) / ref * 100.0) if (ask > 0 and bid > 0) else 0.0
+            warn = ""
+            if lot_cost > capital:
+                warn = f" ⚠️ (>₹{capital:.0f} cap)"
+            elif spread_pct > 3.0:
+                warn = f" ⚠️ Wide spread ({spread_pct:.1f}%)"
+            opt_block = (
+                f"\n📞 ATM Call: {opt_info['symbol']}  (Lot: {opt_info['lot']} | 1-Lot ~₹{lot_cost:.0f}{warn})\n"
+                f"💵 Opt Ask: {ask:.2f} (LTP: {ltp:.2f} | Bid: {bid:.2f})\n"
+                f"🎯 Opt Target: ~{opt_tgt:.2f}   |   🛑 Opt SL: ~{opt_sl:.2f}  [delta ~0.50]\n"
+            )
+        else:
+            opt_block = f"\n📞 ATM Call: {opt_info['symbol']}  (Lot: {opt_info['lot']} — quote N/A)\n"
+
     title = f"[STOCK IN PLAY] BUY {sym} ({hit['strat']})"
     body = (
-        f"🟢 BUY EQUITY MIS  |  {sym}\n"
+        f"🟢 BUY EQUITY MIS / CE  |  {sym}\n"
         f"📊 Setup: {hit['strat']}\n"
         f"📈 2yr Edge: PF {hit['pf']}\n\n"
-        f"💵 Entry ~: {e:.2f}   |   🛑 SL: {sl:.2f} (-{sl_pct:.2f}%)\n"
-        f"🎯 Target (2.0R): {tgt:.2f} (+{2*sl_pct:.2f}%)\n"
-        f"📦 Qty (₹20k 5x MIS): {qty} sh  (Risk ~₹{risk_rs:.0f} | Tgt ~₹{tgt_rs:.0f})\n\n"
+        f"💵 Spot Entry ~: {e:.2f}   |   🛑 Spot SL: {sl:.2f} (-{sl_pct:.2f}%)\n"
+        f"🎯 Spot Target (2.0R): {tgt:.2f} (+{2*sl_pct:.2f}%)\n"
+        f"📦 MIS Qty (₹20k 5x): {qty} sh  (Risk ~₹{risk_rs:.0f} | Tgt ~₹{tgt_rs:.0f})"
+        f"{opt_block}\n"
         f"⚡ Gap: {hit['gap']:+.2f}%  |  RVOL: {hit['rvol']:.1f}x  |  🕒 {hit['ts'].strftime('%H:%M')} IST"
     )
     return title, body
@@ -181,8 +243,8 @@ def main():
 
     token = load_token()
     today = dt.datetime.now(IST).date()
-    keys = resolve_nse_eq_keys(STOCKS_50)
-    print(f"[INIT] Resolved {len(keys)}/{len(STOCKS_50)} F&O stocks", flush=True)
+    keys, ce_map = load_nse_instruments(STOCKS_50)
+    print(f"[INIT] Resolved {len(keys)}/{len(STOCKS_50)} F&O stocks ({len(ce_map)} with CE chains)", flush=True)
 
     baselines: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -217,7 +279,12 @@ def main():
                         k_id = (sym, hit["strat"])
                         if k_id not in alerted:
                             alerted.add(k_id)
-                            title, body = format_alert(sym, hit)
+                            opt_info = None
+                            con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
+                            if con:
+                                ltp, bid, ask = fetch_opt_quote(token, con["key"])
+                                opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask}
+                            title, body = format_alert(sym, hit, opt_info)
                             print(f"\n{title}\n{body}", flush=True)
                             notify(title, body)
                 except Exception as e:
