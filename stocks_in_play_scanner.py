@@ -1,4 +1,4 @@
-"""Live Morning 'Stocks in Play' Scanner (09:15 - 11:05 IST) for 50 Liquid NSE F&O Stocks.
+"""Live Morning 'Stocks in Play' Scanner (09:15 - 11:05 IST) for ALL NSE F&O Stocks (~218).
 
 Runs the 3 setups verified profitable in BOTH 2025 and 2026 (net of 0.127% MIS costs):
   1. GapUp2%_ORB15_Long    (2025 PF 1.95, 2026 PF 1.45, 2.0R target)
@@ -10,6 +10,7 @@ import datetime as dt
 import gzip
 import json
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -18,34 +19,45 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from gold_paper_trade import api_get, load_token, notify
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
-
-STOCKS_50 = [
-    "HAL", "BEL", "DIXON", "TRENT", "ADANIENT", "VEDL", "PFC", "RECLTD", "INDIGO", "BHEL",
-    "SAIL", "TATASTEEL", "JSWSTEEL", "HINDALCO", "COALINDIA", "ONGC", "BPCL", "IOC", "POWERGRID", "NTPC",
-    "BAJFINANCE", "BAJAJFINSV", "SBIN", "AXISBANK", "ICICIBANK", "HDFCBANK", "KOTAKBANK", "INDUSINDBK", "PNB", "BANKBARODA",
-    "CANBK", "RELIANCE", "INFY", "TCS", "WIPRO", "TECHM", "HCLTECH", "LTIM", "PERSISTENT", "COFORGE",
-    "LT", "BHARTIARTL", "SUNPHARMA", "DRREDDY", "CIPLA", "DIVISLAB", "MARUTI", "M&M", "EICHERMOT", "TITAN",
-]
+_RATE_LOCK = threading.Lock()
+_LAST_REQ = 0.0
 
 
-def load_nse_instruments(symbols: list[str]) -> tuple[dict[str, str], dict[str, list[dict]]]:
+def api_get_safe(url: str, token: str, retries: int = 4) -> dict:
+    global _LAST_REQ
+    for attempt in range(retries):
+        with _RATE_LOCK:
+            wait = 0.40 - (time.monotonic() - _LAST_REQ)
+            if wait > 0:
+                time.sleep(wait)
+            _LAST_REQ = time.monotonic()
+        try:
+            return api_get(url, token)
+        except Exception:
+            if attempt == retries - 1:
+                raise
+            time.sleep(5.0 * (attempt + 1))
+    return {}
+
+
+def load_nse_instruments(symbols: list[str] | None = None) -> tuple[dict[str, str], dict[str, list[dict]]]:
     req = urllib.request.Request(
         "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
         headers={"User-Agent": "Mozilla/5.0"},
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(gzip.decompress(resp.read()).decode("utf-8"))
-    target = set(symbols)
-    eq_keys: dict[str, str] = {}
+    target = set(symbols) if symbols else None
+    all_eq: dict[str, str] = {}
     ce_map: dict[str, list[dict]] = {}
     for row in data:
         seg = row.get("segment")
         tsym = row.get("trading_symbol")
-        if seg == "NSE_EQ" and row.get("instrument_type") == "EQ" and tsym in target:
-            eq_keys[tsym] = row["instrument_key"]
+        if seg == "NSE_EQ" and row.get("instrument_type") == "EQ" and tsym:
+            all_eq[tsym] = row["instrument_key"]
         elif seg == "NSE_FO" and row.get("instrument_type") == "CE":
             und = row.get("underlying_symbol")
-            if und in target:
+            if und and (target is None or und in target):
                 exp_ms = row.get("expiry")
                 if not exp_ms:
                     continue
@@ -57,6 +69,8 @@ def load_nse_instruments(symbols: list[str]) -> tuple[dict[str, str], dict[str, 
                     "expiry": exp_dt,
                     "lot": int(row.get("lot_size") or 1),
                 })
+    eq_keys = {u: all_eq[u] for u in sorted(ce_map) if u in all_eq}
+    ce_map = {u: ce_map[u] for u in eq_keys}
     return eq_keys, ce_map
 
 
@@ -99,7 +113,7 @@ def fetch_baseline(sym: str, ikey: str, token: str, today: dt.date) -> dict | No
     start = (today - dt.timedelta(days=25)).isoformat()
     end = (today - dt.timedelta(days=1)).isoformat()
     url = f"https://api.upstox.com/v3/historical-candle/{qk}/minutes/5/{end}/{start}"
-    bars = parse_candles(api_get(url, token).get("data", {}).get("candles", []))
+    bars = parse_candles(api_get_safe(url, token).get("data", {}).get("candles", []))
     if len(bars) < 100:
         return None
 
@@ -130,10 +144,39 @@ def fetch_baseline(sym: str, ikey: str, token: str, today: dt.date) -> dict | No
     return {"sym": sym, "key": ikey, "prev_close": prev_close, "avg_cv": avg_cv, "atr": atr14}
 
 
+def batch_prefilter(baselines: dict[str, dict], token: str, now: dt.datetime) -> list[str]:
+    """Use 3 batch quote calls to find which of the 218 F&O stocks have |Gap|>=1.8% or RVOL>=2.2x."""
+    syms = list(baselines.keys())
+    k_est = max(0, min(22, (now.hour * 60 + now.minute - 555) // 5))
+    candidates = []
+    for i in range(0, len(syms), 80):
+        chunk = syms[i:i + 80]
+        iks = ",".join(urllib.parse.quote(baselines[s]["key"], safe="") for s in chunk)
+        try:
+            data = api_get_safe(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={iks}", token).get("data", {})
+        except Exception:
+            candidates.extend(chunk)
+            continue
+        by_tok = {v.get("instrument_token"): v for v in data.values() if isinstance(v, dict)}
+        for s in chunk:
+            info = baselines[s]
+            q = by_tok.get(info["key"]) or data.get(f"NSE_EQ:{s}") or {}
+            op = float((q.get("ohlc") or {}).get("open") or 0.0)
+            vol = float(q.get("volume") or 0.0)
+            if op <= 0:
+                continue
+            gap_pct = (op / info["prev_close"] - 1.0) * 100.0
+            avg_v = info["avg_cv"].get(k_est) or 0.0
+            rvol = (vol / avg_v) if avg_v > 0 else 0.0
+            if abs(gap_pct) >= 1.8 or rvol >= 2.2:
+                candidates.append(s)
+    return candidates
+
+
 def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     qk = urllib.parse.quote(info["key"], safe="")
     url = f"https://api.upstox.com/v3/historical-candle/intraday/{qk}/minutes/5"
-    bars = [b for b in parse_candles(api_get(url, token).get("data", {}).get("candles", [])) if b[0].date() == today]
+    bars = [b for b in parse_candles(api_get_safe(url, token).get("data", {}).get("candles", [])) if b[0].date() == today]
     # Use only completed 5m bars (exclude currently forming bar if within its 5m window)
     now = dt.datetime.now(IST)
     bars = [b for b in bars if b[0] + dt.timedelta(minutes=5) <= now]
@@ -243,11 +286,11 @@ def main():
 
     token = load_token()
     today = dt.datetime.now(IST).date()
-    keys, ce_map = load_nse_instruments(STOCKS_50)
-    print(f"[INIT] Resolved {len(keys)}/{len(STOCKS_50)} F&O stocks ({len(ce_map)} with CE chains)", flush=True)
+    keys, ce_map = load_nse_instruments()
+    print(f"[INIT] Resolved {len(keys)} active NSE F&O stocks", flush=True)
 
     baselines: dict[str, dict] = {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         futs = {ex.submit(fetch_baseline, sym, ikey, token, today): sym for sym, ikey in keys.items()}
         for fut in as_completed(futs):
             try:
@@ -270,8 +313,11 @@ def main():
             print("[DONE] 11:05 IST window closed.", flush=True)
             break
 
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            futs = {ex.submit(scan_stock_today, info, token, today): sym for sym, info in baselines.items()}
+        cands = list(baselines.keys()) if args.once else batch_prefilter(baselines, token, now)
+        if not args.once:
+            print(f"[SCAN] {now.strftime('%H:%M:%S')} pre-filtered {len(cands)}/{len(baselines)} stocks in play", flush=True)
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {ex.submit(scan_stock_today, baselines[sym], token, today): sym for sym in cands}
             for fut in as_completed(futs):
                 sym = futs[fut]
                 try:
