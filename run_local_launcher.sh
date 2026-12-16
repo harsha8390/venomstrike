@@ -57,6 +57,18 @@ launch_one() {
   echo "[STARTED] $script (pid=$!) -> $log_file"
 }
 
-launch_one "paper_trade.py" "paper_trade.yml"
+NOW_HHMM=$(date +%H%M)
+
+if [ "$NOW_HHMM" -lt 1520 ]; then
+  launch_one "paper_trade.py" "paper_trade.yml"
+else
+  echo "[SKIP] paper_trade.py skipped (NSE/BSE closed after 15:20 IST)."
+fi
+
 launch_one "gold_paper_trade.py" "gold_paper_trade.yml"
-launch_one "stocks_in_play_scanner.py" "stocks_in_play.yml"
+
+if [ "$NOW_HHMM" -lt 1105 ]; then
+  launch_one "stocks_in_play_scanner.py" "stocks_in_play.yml"
+else
+  echo "[SKIP] stocks_in_play_scanner.py skipped (morning window closed after 11:05 IST)."
+fi
