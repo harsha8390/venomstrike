@@ -185,6 +185,8 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
 
     gap_pct = (bars[0][1] / info["prev_close"] - 1.0) * 100.0
     or5_h, or5_l = bars[0][2], bars[0][3]
+    or15_h = max(b[2] for b in bars[:3]) if len(bars) >= 3 else None
+    or15_l = min(b[3] for b in bars[:3]) if len(bars) >= 3 else None
 
     cv = 0.0
     tp_vol = 0.0
@@ -208,11 +210,15 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     mins = ts.hour * 60 + ts.minute
 
     hits = []
-    # 1. GapUp2%_ORB5_Long (09:20 - 10:30)
+    # 1. GapUp2% (ORB5 primary, ORB15 fallback, 09:20 - 10:30)
     if k >= 1 and mins <= 630 and gap_pct >= 2.0 and c > or5_h and pc <= or5_h:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "GapUp2%_ORB5_Long", "pf": "1.80 (2025: 2.18 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 630 and gap_pct >= 2.0 and c > or15_h and pc <= or15_h:
+        sl = 0.5 * (or15_h + or15_l)
+        if c > sl and (c - sl) / c >= 0.0025:
+            hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (2025: 1.95 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     # 2. GapDn2%_VWAP_Rev_Long (09:20 - 10:30)
     if k >= 1 and mins <= 630 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
@@ -220,11 +226,15 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "pf": "1.52 (2025: 1.71 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 3. RVOL3x_ORB5_Long (09:20 - 11:00)
+    # 3. RVOL3x (ORB5 primary, ORB15 fallback, 09:20 - 11:00)
     if k >= 1 and mins <= 660 and rvol >= 3.0 and c > or5_h and pc <= or5_h and c > vwap:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "RVOL3x_ORB5_Long", "pf": "1.27 (2025: 1.04 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 660 and rvol >= 3.0 and c > or15_h and pc <= or15_h and c > vwap:
+        sl = 0.5 * (or15_h + or15_l)
+        if c > sl and (c - sl) / c >= 0.0025:
+            hits.append({"strat": "RVOL3x_ORB15_Long", "pf": "1.31 (2025: 1.06 | 2026: 1.57)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     return hits
 
@@ -321,7 +331,7 @@ def main():
                 sym = futs[fut]
                 try:
                     for hit in fut.result():
-                        k_id = (sym, hit["strat"])
+                        k_id = (sym, hit["strat"].split("_")[0])
                         if k_id not in alerted:
                             alerted.add(k_id)
                             opt_info = None
