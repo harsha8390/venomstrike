@@ -202,14 +202,20 @@ def run_donchian_replay(
                 pos = None; continue
             tr_sl = (pos["ext"] - 2.5 * atr1h) if is_l else (pos["ext"] + 2.5 * atr1h)
             pos["sl"] = max(pos["sl"], tr_sl) if is_l else min(pos["sl"], tr_sl)
+            r_val = pos.get("r", 0.0)
+            if r_val > 0 and not pos.get("be_hit") and ((is_l and h >= pos["ent"] + r_val) or (not is_l and l <= pos["ent"] - r_val)):
+                pos["be_hit"] = True
+                pos["sl"] = max(pos["sl"], pos["ent"]) if is_l else min(pos["sl"], pos["ent"])
+                if hk == last_bar_ts and latest_event is None:
+                    latest_event = ("BE_LOCK", pos, c, r_val, "be_1r")
             continue
 
         if c > don_hi and c > ema50:
-            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - 1.5 * atr1h, "ext": h, "ts": hk}
+            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - 1.5 * atr1h, "r": 1.5 * atr1h, "be_hit": False, "ext": h, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakout")
         elif c < don_lo and c < ema50:
-            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + 1.5 * atr1h, "ext": l, "ts": hk}
+            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + 1.5 * atr1h, "r": 1.5 * atr1h, "be_hit": False, "ext": l, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakdown")
 
@@ -603,6 +609,14 @@ def _dispatch_alerts(
                 f"🛑 Opt SL:     {opt_sl_str}   ({sym_lbl}: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts)\n\n"
                 f"📊 {sym_lbl} Now: {ltp} ({tf_label} Close: {px:.1f})  |  🕒 {bar_ts.strftime('%H:%M')}\n\n"
                 f"🧠 Setup Check:\n{notes}"
+            )
+        elif act == "BE_LOCK":
+            title = f"[{asset_tag} BE LOCKED][{tag}] {fut['trading_symbol']} (+1.0R)"
+            body = (
+                f"🛡️ BREAKEVEN LOCKED (+1.0R)  |  {tag} ({opt_type})\n\n"
+                f"💰 {sym_lbl} Now: {ltp:.1f}  |  Entry: {p_info['ent']:.1f}\n"
+                f"🛑 New SL (Cost/Trail): {p_info['sl']:.1f}\n"
+                f"📊 Option Now: {osym} | LTP: {oltp} (Bid/Ask: {obid}/{oask})"
             )
         else:
             res_emoji = "✅" if pnl_pts > 0 else "❌"
