@@ -527,7 +527,9 @@ def _build_conviction_notes(
             notes.append("📊 Edge: 68–70% hit +0.5R | 53.5% hit +1.0R | PF 1.49–1.58 — move SL to cost @ +0.8R–1.0R!")
 
     if vol_ratio is not None:
-        if vol_ratio >= 1.5:
+        if tf_label == "15m" and tag not in ("SWEEP15", "PDH_SWEEP15") and vol_ratio >= 2.5:
+            notes.append(f"⚠️ CLIMAX-VOL SPIKE: {vol_ratio:.2f}x avg volume (>=2.5x — exhaustion/stop-run risk).")
+        elif vol_ratio >= 1.5:
             notes.append(f"🔥 STRONG-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (>=1.5x — strong participation).")
         elif vol_ratio >= 1.2:
             notes.append(f"✅ HIGH-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (1.2x-1.5x — good participation).")
@@ -562,6 +564,12 @@ def _dispatch_alerts(
                 print(
                     f"[SKIPPED LOW-PF ENTRY] {asset_tag} {tag} @ {bar_ts.strftime('%H:%M')} "
                     f"(hour={bar_ts.hour}, don10={'flat' if don10 is None else 'open'})"
+                )
+                continue
+            if vol_ratio is not None and vol_ratio >= 2.5:
+                print(
+                    f"[SKIPPED CLIMAX-VOL ENTRY] {asset_tag} {tag} @ {bar_ts.strftime('%H:%M')} "
+                    f"(vol_ratio={vol_ratio:.2f}x >= 2.5x)"
                 )
                 continue
         opt_type = p_info["opt"]
