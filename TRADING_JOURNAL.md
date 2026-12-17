@@ -4,6 +4,29 @@ Datewise record of what worked, what failed, and rules locked in — separated i
 
 ---
 
+## 2026-12-16 / 2026-12-17 (Wednesday–Thursday — Trend Day, `[TRAP WARNING]` Fix & BTST Lesson)
+
+### Strategy-Wise Review
+- **What Worked:**
+  - **All 22 Index Engines (`MarketLabEngine`) went `6W / 1L` (`+4.20R`)** on Dec 16's `-175`-pt `NIFTY` selloff: `nifty_5m_pdh_break` hit **`+2.00R`** (`09:25`, never touched `25,886.4` SL), `sensex_15m_orb_2bar` (`+1.16R`), `nifty_5m_pivot_r1` (`+0.95R`), `sensex_15m_order_block` (`+0.71R`), `nifty_1h_cpr_trail` (`+0.37R`).
+  - **MCX `GOLDM`/`SILVERM` `1H` `DON10`/`DON20` & `BOS15`** caught the afternoon `PE` drop (`GOLDM` locked `+1.0R` breakeven; `SILVERM` hit `148,555`).
+- **What Failed / Fixed:**
+  - **`[TRAP WARNING]` caused premature panic-exits (`NIFTY 25750 PE: -₹14,865.50`):** `_check_post_entry_trap` fired on tiny `<1R` snap-backs before Strategy SL on trades that later ran `+117%`. **Removed `[TRAP WARNING]`** in `paper_trade.py` (`403a0a7`).
+  - **4 Long `Stocks in Play` (`PATANJALI`, `WAAREEENER`, `BAJAJ-AUTO`, `TVSMOTOR`):** All 4 hit SL (`-₹1,947` on `₹20k` MIS) fighting a red `NIFTY` breakdown.
+  - **GitHub Actions `schedule:` crons lagged 5–7 hours:** Added local macOS **`launchd`** (`09:12` & `15:16` IST) + market-hours gating in `run_local_launcher.sh` (`f7daaf6`), and added **`+1.0R` `[BE LOCKED]` alerts** in `gold_paper_trade.py` (`7a474a9`).
+
+### Decision-Wise Review & Permanent Rules Locked In (From `2026-12-17`)
+- **Mistakes Made:**
+  - **Exited `NIFTY PE` early on `[TRAP WARNING]`** after chasing late (`180` vs `163`).
+  - **Took `5` lots (`₹25/pt`) BTST on `SILVERM 150000 PE` @ `5,400` using pledged MFs:** COMEX `SI=F` rallied `+2.72%` overnight (`$41.78` → `$42.92`), flipping `SI=F DON10` to `LONG (CE)` and creating an estimated `~-₹52k` gap loss at `09:00` IST.
+- **Strict Non-Negotiable Rules (Starting Today `2026-12-17`):**
+  1. **NO BTST — EVER:** Close all intraday/`5m`/option-buyer trades before `15:20` (NSE/BSE) and `23:25` (MCX). Never hold overnight gap risk.
+  2. **1 LOT MAX PER TRADE:** Stay strictly at **`1` lot** on every index and MCX setup until consistent multi-week profitability is proven. Never pledge MFs to size up.
+  3. **Wait in Trades to Strategy SL or Target:** Do not chase late entries and do not panic-exit mid-trade before Strategy SL or BE-lock.
+  4. **Index Alignment for Stocks:** Skip Long `Stocks in Play` alerts when `NIFTY` is actively breaking down.
+
+---
+
 ## 2026-12-15 (Tuesday — NIFTY Expiry & MCX Gold)
 
 ### Strategy-Wise Review
