@@ -556,6 +556,14 @@ def _dispatch_alerts(
     opt_cache: dict[str, tuple[str, float, float, float, float]] = {}
     for tag, latest_event in events:
         act, p_info, px, pnl_pts, reason = latest_event
+        if act == "ENTRY" and tag in ("PDH15", "PIV15"):
+            don10 = positions.get("DON10")
+            if bar_ts.hour >= 18 or don10 is None:
+                print(
+                    f"[SKIPPED LOW-PF ENTRY] {asset_tag} {tag} @ {bar_ts.strftime('%H:%M')} "
+                    f"(hour={bar_ts.hour}, don10={'flat' if don10 is None else 'open'})"
+                )
+                continue
         opt_type = p_info["opt"]
         if opt_type not in opt_cache:
             opt_con = find_atm_option(opts, px, opt_type)
