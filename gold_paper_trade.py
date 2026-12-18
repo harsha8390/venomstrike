@@ -43,6 +43,9 @@ def api_get(url: str, token: str) -> dict:
 
 
 def notify(title: str, body: str) -> None:
+    stamp = dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+    if "Sent:" not in body:
+        body = f"{body.rstrip()}\n🕒 Sent: {stamp}"
     ntfy_topic = os.environ.get("NTFY_TOPIC", "").strip()
     if ntfy_topic:
         try:

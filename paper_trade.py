@@ -101,6 +101,9 @@ def fetch_quote(token: str, instrument_key: str) -> tuple[float, float, float]:
 
 def notify(title: str, body: str) -> None:
     """Send mobile/email alert via ntfy.sh, Telegram, and/or Gmail SMTP if configured in .env."""
+    stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S IST")
+    if "Sent:" not in body:
+        body = f"{body.rstrip()}\n🕒 Sent: {stamp}"
     ntfy_topic = os.environ.get("NTFY_TOPIC", "").strip()
     if ntfy_topic:
         try:
