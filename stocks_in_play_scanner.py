@@ -288,6 +288,43 @@ def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: flo
     return title, body
 
 
+def check_open_stock_exits(
+    open_positions: dict[tuple[str, str], dict], token: str, now: dt.datetime
+) -> None:
+    """Monitor alerted stocks for 2R Target, SL, or 15:15 EOD and send exit alerts."""
+    if not open_positions:
+        return
+    is_eod = now.time() >= dt.time(15, 15)
+    for k_id in list(open_positions.keys()):
+        p = open_positions[k_id]
+        ltp, _, _ = fetch_opt_quote(token, p["key"])
+        if ltp <= 0 and not is_eod:
+            continue
+        hit_tgt = ltp > 0 and ltp >= p["tgt"]
+        hit_sl = ltp > 0 and ltp <= p["sl"]
+        if not (hit_tgt or hit_sl or is_eod):
+            continue
+        reason = "TARGET 2.0R" if hit_tgt else ("SL" if hit_sl else "EOD 15:15")
+        icon = "✅" if (hit_tgt or (is_eod and ltp > p["entry"])) else "❌"
+        move_pct = ((ltp - p["entry"]) / p["entry"] * 100.0) if (ltp > 0 and p["entry"] > 0) else 0.0
+        opt_line = ""
+        if p.get("opt_key"):
+            oltp, obid, _ = fetch_opt_quote(token, p["opt_key"])
+            opt_line = f"\n📞 Option Now: {p['opt_symbol']} | LTP: {oltp:.2f} (Bid: {obid:.2f})"
+        title = f"[STOCK EXIT][{reason}] {p['sym']} ({p['strat']})"
+        body = (
+            f"{icon} EXIT ({reason})  |  {p['sym']}\n"
+            f"📊 Setup: {p['strat']}\n\n"
+            f"💵 Spot Exit: {ltp:.2f} ({move_pct:+.2f}% vs Entry {p['entry']:.2f})\n"
+            f"🎯 Target: {p['tgt']:.2f}   |   🛑 SL: {p['sl']:.2f}"
+            f"{opt_line}\n"
+            f"🕒 {now.strftime('%H:%M')} IST"
+        )
+        print(f"\n{title}\n{body}", flush=True)
+        notify(title, body)
+        del open_positions[k_id]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="Run one scan pass and exit")
@@ -311,6 +348,7 @@ def main():
     print(f"[INIT] Loaded 10-day volume/prev_close baselines for {len(baselines)} stocks", flush=True)
 
     alerted: set[tuple[str, str]] = set()
+    open_positions: dict[tuple[str, str], dict] = {}
     hb_sent = False
 
     while True:
@@ -318,32 +356,49 @@ def main():
         if not args.once and now.time() < dt.time(9, 20):
             time.sleep(10)
             continue
-        if not args.once and now.time() > dt.time(11, 5):
-            print("[DONE] 11:05 IST window closed.", flush=True)
+        if not args.once and now.time() > dt.time(11, 5) and not open_positions:
+            print("[DONE] 11:05 IST window closed & no open stock positions.", flush=True)
             break
 
-        cands = list(baselines.keys()) if args.once else batch_prefilter(baselines, token, now)
+        if args.once or now.time() <= dt.time(11, 5):
+            cands = list(baselines.keys()) if args.once else batch_prefilter(baselines, token, now)
+            if not args.once:
+                print(f"[SCAN] {now.strftime('%H:%M:%S')} pre-filtered {len(cands)}/{len(baselines)} stocks in play", flush=True)
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                futs = {ex.submit(scan_stock_today, baselines[sym], token, today): sym for sym in cands}
+                for fut in as_completed(futs):
+                    sym = futs[fut]
+                    try:
+                        for hit in fut.result():
+                            k_id = (sym, hit["strat"].split("_")[0])
+                            if k_id not in alerted:
+                                alerted.add(k_id)
+                                opt_info = None
+                                con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
+                                if con:
+                                    ltp, bid, ask = fetch_opt_quote(token, con["key"])
+                                    opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask}
+                                open_positions[k_id] = {
+                                    "sym": sym,
+                                    "key": baselines[sym]["key"],
+                                    "strat": hit["strat"],
+                                    "entry": hit["entry"],
+                                    "sl": hit["sl"],
+                                    "tgt": hit["tgt"],
+                                    "opt_key": opt_info["key"] if opt_info else None,
+                                    "opt_symbol": opt_info["symbol"] if opt_info else None,
+                                }
+                                title, body = format_alert(sym, hit, opt_info)
+                                print(f"\n{title}\n{body}", flush=True)
+                                notify(title, body)
+                    except Exception as e:
+                        print(f"[WARN] scan {sym}: {e}", flush=True)
+
         if not args.once:
-            print(f"[SCAN] {now.strftime('%H:%M:%S')} pre-filtered {len(cands)}/{len(baselines)} stocks in play", flush=True)
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = {ex.submit(scan_stock_today, baselines[sym], token, today): sym for sym in cands}
-            for fut in as_completed(futs):
-                sym = futs[fut]
-                try:
-                    for hit in fut.result():
-                        k_id = (sym, hit["strat"].split("_")[0])
-                        if k_id not in alerted:
-                            alerted.add(k_id)
-                            opt_info = None
-                            con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
-                            if con:
-                                ltp, bid, ask = fetch_opt_quote(token, con["key"])
-                                opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask}
-                            title, body = format_alert(sym, hit, opt_info)
-                            print(f"\n{title}\n{body}", flush=True)
-                            notify(title, body)
-                except Exception as e:
-                    print(f"[WARN] scan {sym}: {e}", flush=True)
+            check_open_stock_exits(open_positions, token, dt.datetime.now(IST))
+            if dt.datetime.now(IST).time() >= dt.time(15, 16):
+                print("[DONE] 15:16 IST EOD exit check finished.", flush=True)
+                break
 
         if not hb_sent and not args.once:
             hb_sent = True
