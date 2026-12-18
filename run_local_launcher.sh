@@ -39,6 +39,7 @@ PY
 launch_one() {
   local script="$1"
   local wf="$2"
+  shift 2
   local log_file="$LOG_DIR/${script%.py}.log"
 
   if pgrep -f "$REPO_DIR/$script" >/dev/null 2>&1; then
@@ -50,11 +51,11 @@ launch_one() {
     return
   fi
   if [ "$DRY_RUN" = "--dry-run" ]; then
-    echo "[DRY-RUN] Would start $script -> $log_file"
+    echo "[DRY-RUN] Would start $script $* -> $log_file"
     return
   fi
-  nohup "$VENV_PY" -u "$REPO_DIR/$script" >> "$log_file" 2>&1 &
-  echo "[STARTED] $script (pid=$!) -> $log_file"
+  nohup "$VENV_PY" -u "$REPO_DIR/$script" "$@" >> "$log_file" 2>&1 &
+  echo "[STARTED] $script $* (pid=$!) -> $log_file"
 }
 
 NOW_HHMM=$(date +%H%M)
@@ -65,7 +66,7 @@ else
   echo "[SKIP] paper_trade.py skipped (NSE/BSE closed after 15:20 IST)."
 fi
 
-launch_one "gold_paper_trade.py" "gold_paper_trade.yml"
+launch_one "gold_paper_trade.py" "gold_paper_trade.yml" --loop
 
 if [ "$NOW_HHMM" -lt 1105 ]; then
   launch_one "stocks_in_play_scanner.py" "stocks_in_play.yml"
