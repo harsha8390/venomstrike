@@ -878,6 +878,27 @@ class MarketLabEngine:
 
         return None
 
+    def check_live_spot(self, spot: float, ts: dt.datetime, token: str) -> None:
+        """Check live spot against open position SL/TP between bar closes so exits alert immediately."""
+        if self.pos is None or spot <= 0:
+            return
+        p = self.pos
+        is_l = p["dir"] == "long"
+        hit_sl = (is_l and spot <= p["sl"]) or (not is_l and spot >= p["sl"])
+        hit_tp = p.get("tp") is not None and ((is_l and spot >= p["tp"]) or (not is_l and spot <= p["tp"]))
+        if not (hit_sl or hit_tp):
+            return
+        reason = "target" if hit_tp else ("be_or_trail" if p["be_hit"] else "sl")
+        ltp, bid, ask = fetch_quote(token, p["key"])
+        pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
+        pnl_real = (bid - p["entry_ask"]) * self.lot_size
+        print(f"[PAPER EXIT LIVE] {ts} {self.tag} {p['symbol']} ({reason}) | Spot={spot:.1f} | LTP={ltp} Bid={bid} | PnL_Real=Rs{pnl_real:.0f}")
+        log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                   "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                   "spot": spot, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                   "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+        self.pos = None
+
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool, token: str, contracts: list[dict]):
         mins = ts.hour * 60 + ts.minute - (9 * 60 + 15)
         if mins < 0:
@@ -1278,6 +1299,14 @@ def main():
                     if ts.date() == today and ts not in seen_sxf:
                         seen_sxf.add(ts)
                         sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts)
+
+            live_ts = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+            for ikey, eng_list in [(NIFTY_KEY, ml_nifty_engines), (SENSEX_KEY, ml_sensex_engines), (BANKNIFTY_KEY, ml_bnf_engines)]:
+                if any(me.pos is not None for me in eng_list):
+                    spot_px, _, _ = fetch_quote(token, ikey)
+                    if spot_px > 0:
+                        for me in eng_list:
+                            me.check_live_spot(spot_px, live_ts, token)
 
             if (time_mod.monotonic() - last_hb) >= 5400:  # 90 minutes
                 last_hb = time_mod.monotonic()

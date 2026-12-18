@@ -737,6 +737,43 @@ def eval_once(
     return (last_1h_ts, last_15m_ts, positions, last_close)
 
 
+def _check_live_mcx_sl(
+    token: str,
+    fut: dict,
+    positions: dict[str, dict | None],
+    sym_lbl: str,
+    asset_tag: str,
+    alerted: set[tuple[str, dt.datetime, str]],
+) -> None:
+    if not any(v is not None for v in positions.values()):
+        return
+    ltp, _, _ = fetch_quote(token, fut["instrument_key"])
+    if ltp <= 0:
+        return
+    for tag, p in positions.items():
+        if p is None:
+            continue
+        is_l = p["dir"] == "long"
+        hit_sl = (is_l and ltp <= p["sl"]) or (not is_l and ltp >= p["sl"])
+        hit_tp = p.get("tp") is not None and ((is_l and ltp >= p["tp"]) or (not is_l and ltp <= p["tp"]))
+        if hit_sl and (tag, p["ts"], "sl") not in alerted:
+            alerted.add((tag, p["ts"], "sl"))
+            pnl_pts = (ltp - p["ent"]) if is_l else (p["ent"] - ltp)
+            notify(
+                f"[{asset_tag} LIVE SL][{tag}] {fut['trading_symbol']} ({p['opt']})",
+                f"🚨 LIVE SL HIT ({tag} {p['opt']})\n"
+                f"💰 {sym_lbl} Now: {ltp:.1f}  |  SL: {p['sl']:.1f}  |  Move: {pnl_pts:+.1f} pts",
+            )
+        elif hit_tp and (tag, p["ts"], "tp") not in alerted:
+            alerted.add((tag, p["ts"], "tp"))
+            pnl_pts = (ltp - p["ent"]) if is_l else (p["ent"] - ltp)
+            notify(
+                f"[{asset_tag} LIVE TP][{tag}] {fut['trading_symbol']} ({p['opt']})",
+                f"🎯 LIVE TARGET HIT ({tag} {p['opt']})\n"
+                f"💰 {sym_lbl} Now: {ltp:.1f}  |  Target: {p['tp']:.1f}  |  Move: {pnl_pts:+.1f} pts",
+            )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-run", action="store_true", help="Replay and print status without sending alerts")
@@ -761,6 +798,8 @@ def main():
 
     start_mono = time_mod.monotonic()
     last_hb = start_mono
+    live_alerted: set[tuple[str, dt.datetime, str]] = set()
+    ag_live_alerted: set[tuple[str, dt.datetime, str]] = set()
     notify(
         f"[MCX ALIVE] {fut['trading_symbol']} & {ag_fut['trading_symbol']} Started",
         f"✅ Time: {dt.datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}\n"
@@ -779,7 +818,18 @@ def main():
         secs = (15 - (now.minute % 15)) * 60 - now.second + 30
         if secs <= 0:
             secs += 900
-        time_mod.sleep(min(secs, 1800))
+        secs = min(secs, 1800)
+        rem = secs
+        while rem > 0:
+            step = min(rem, 180)
+            time_mod.sleep(step)
+            rem -= step
+            if rem > 0:
+                try:
+                    _check_live_mcx_sl(token, fut, positions, "GOLDM", "GOLD", live_alerted)
+                    _check_live_mcx_sl(token, ag_fut, ag_pos, "SILVERM", "SILVER", ag_live_alerted)
+                except Exception as e:
+                    print(f"[WARN] Live MCX SL check error: {e}")
         try:
             cur_1h, cur_15m, positions, last_c = eval_once(
                 token, fut, opts, send_alerts=True, last_seen_1h=seen_1h, last_seen_15m=seen_15m, reentry_sent=reentry_sent,
