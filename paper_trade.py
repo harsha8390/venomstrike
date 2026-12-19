@@ -1120,6 +1120,10 @@ def main():
         notify("[TEST] Paper Trader Alert", "Notifications from paper_trade.py are working!")
         print("Sent test notification (check ntfy / Telegram / email).")
         return
+    now_ist = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    if not args.test_warmup and (now_ist.weekday() >= 5 or not (dt.time(9, 0) <= now_ist.time() <= dt.time(15, 20))):
+        print(f"[SKIP] Outside NSE/BSE hours ({now_ist.strftime('%a %Y-%m-%d %H:%M IST')}). Exiting.")
+        return
     candles = fetch_5m_candles(token, NIFTY_KEY, days_back=25)
     contracts = fetch_contracts(token, NIFTY_KEY)
     sx_candles = fetch_5m_candles(token, SENSEX_KEY, days_back=25)
@@ -1222,24 +1226,24 @@ def main():
     seen_sxf = {ts for ts, *_ in sx_fut_candles if ts.date() == today}
     for ts, o, h, l, c in candles:
         if ts.date() == today:
-            eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+            eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
             for me in ml_nifty_engines:
-                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
     for ts, o, h, l, c in sx_candles:
         if ts.date() == today:
-            sx_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+            sx_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
             for me in ml_sensex_engines:
-                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+                me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
     for ts, o, h, l, c in fn_candles:
         if ts.date() == today:
-            fn_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=fn_contracts)
+            fn_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=fn_contracts)
     for ts, o, h, l, c in bnf_candles:
         if ts.date() == today:
             for me in ml_bnf_engines:
-                me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
+                me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=bnf_contracts)
     for ts, o, h, l, c, v in sx_fut_candles:
         if ts.date() == today:
-            sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts)
+            sx_fut_eng.step_5m(ts, o, h, l, c, v, live=False, token=token, contracts=sx_contracts)
 
     print("Live 3m polling paper-trading loop active (NIFTY + SENSEX + FINNIFTY + BANKNIFTY, 09:15-15:20 IST).")
     try:

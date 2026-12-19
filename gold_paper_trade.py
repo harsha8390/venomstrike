@@ -774,11 +774,20 @@ def _check_live_mcx_sl(
             )
 
 
+def is_mcx_session(now: dt.datetime) -> bool:
+    return now.weekday() < 5 and dt.time(8, 55) <= now.time() < dt.time(23, 10)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-run", action="store_true", help="Replay and print status without sending alerts")
     ap.add_argument("--loop", action="store_true", help="Run 15m/1H watcher loop up to 23:10 IST / 345 mins")
     args = ap.parse_args()
+
+    now_init = dt.datetime.now(IST)
+    if not args.test_run and not is_mcx_session(now_init):
+        print(f"[SKIP] Outside MCX hours ({now_init.strftime('%a %Y-%m-%d %H:%M IST')}). Exiting.")
+        return
 
     token = load_token()
     fut, opts = fetch_mcx_goldm()
@@ -809,7 +818,7 @@ def main():
 
     while True:
         now = dt.datetime.now(IST)
-        if now.time() >= dt.time(23, 10) or (time_mod.monotonic() - start_mono) >= 345 * 60:
+        if not is_mcx_session(now) or (time_mod.monotonic() - start_mono) >= 345 * 60:
             notify(
                 f"[MCX CLOSED] {fut['trading_symbol']} & {ag_fut['trading_symbol']} Done",
                 f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nSession finished cleanly.",

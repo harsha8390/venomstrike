@@ -330,6 +330,11 @@ def main():
     ap.add_argument("--once", action="store_true", help="Run one scan pass and exit")
     args = ap.parse_args()
 
+    now_init = dt.datetime.now(IST)
+    if not args.once and (now_init.weekday() >= 5 or not (dt.time(9, 0) <= now_init.time() <= dt.time(11, 5))):
+        print(f"[SKIP] Outside Stocks-in-Play window ({now_init.strftime('%a %Y-%m-%d %H:%M IST')}). Exiting.", flush=True)
+        return
+
     token = load_token()
     today = dt.datetime.now(IST).date()
     keys, ce_map = load_nse_instruments()
