@@ -955,7 +955,7 @@ class MarketLabEngine:
         sig = self._on_tf_bar(*self.cur_bar)
         if not live or sig is None or self.traded_today or self.pos is not None:
             return
-        if not (dt.time(9, 25) <= ts.time() <= dt.time(14, 30)):
+        if not (dt.time(9, 45) <= ts.time() <= dt.time(14, 30)):
             return
 
         direction, sl = sig
