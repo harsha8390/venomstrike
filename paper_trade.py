@@ -23,6 +23,25 @@ BANKNIFTY_KEY = "NSE_INDEX|Nifty Bank"
 LEDGER = os.path.join(ROOT, "paper_trades", "trades.csv")
 LOT_SIZE = 65
 _VRP_LINE = ""
+_VIX_15M_CHG: Optional[float] = None
+
+
+def compute_vix_15m_chg(token: str) -> Optional[float]:
+    """Compute causal 15m (3-bar) % change of India VIX from completed 5m bars."""
+    try:
+        vbars = fetch_5m_candles(token, "NSE_INDEX|India VIX", days_back=2)
+        if len(vbars) < 4:
+            return None
+        today = vbars[-1][0].date()
+        same_day = [b for b in vbars if b[0].date() == today]
+        if len(same_day) < 4:
+            return None
+        c_now, c_prev = float(same_day[-1][4]), float(same_day[-4][4])
+        if c_prev <= 0:
+            return None
+        return (c_now - c_prev) / c_prev * 100.0
+    except Exception:
+        return None
 
 
 def compute_vrp_line(token: str, today: dt.date) -> str:
@@ -357,6 +376,12 @@ def log_trade(row: dict) -> None:
                 setup_lines.append("🔥 PRIME SCALP WINDOW (12:00-14:35 IST): 2yr SENSEX 0.75R PF 1.72-2.00.")
         if _VRP_LINE:
             setup_lines.append(_VRP_LINE)
+        if _VIX_15M_CHG is not None and side in ("CE", "PE"):
+            is_div = (side == "CE" and _VIX_15M_CHG > 0) or (side == "PE" and _VIX_15M_CHG <= 0)
+            if is_div:
+                setup_lines.append(f"🔥 VIX DIVERGENCE (15m {_VIX_15M_CHG:+.2f}%): Uncrowded fuel — 2yr PF 1.76 (NIFTY) / 1.96 (SENSEX).")
+            else:
+                setup_lines.append(f"🟡 VIX CROWDED (15m {_VIX_15M_CHG:+.2f}%): Chasing move — 2yr PF 1.12 (NIFTY) / 1.25 (SENSEX).")
         if setup_lines:
             lines.extend(["", "🧠 Setup Check:\n" + "\n".join(setup_lines)])
     else:
@@ -1371,6 +1396,8 @@ def main():
             secs += 300
         time_mod.sleep(secs)
         try:
+            global _VIX_15M_CHG
+            _VIX_15M_CHG = compute_vix_15m_chg(token)
             nf_list = fetch_5m_candles(token, NIFTY_KEY, days_back=2)
             for ts, o, h, l, c in nf_list:
                 if ts.date() == today and ts not in seen_ts:

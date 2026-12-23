@@ -39,3 +39,7 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - **`SILVERM` intraday direction flag on `GOLDM` `PDH15`/`PIV15` — flag only, NOT a hard block** (`6.5m`, `2-Bar Close`): Aligned w/ `SILVERM` (`n=84`, `47.6%` WR, `+23,392.9` pts, **`PF 1.88`**) vs Diverging (`n=30`, `43.3%` WR, `-2,967.7` pts, **`PF 0.74`**). `SILVERM` runs first each cycle so the direction flag is fresh.
 - **All notifications carry `🕒 Sent: YYYY-MM-DD HH:MM:SS IST`** inside `notify()`.
 - **3m live Spot/Futures SL & TP checks** between bar closes (`paper_trade.py` checks Spot; `gold_paper_trade.py` checks `2.0R` hard stop for `PDH15`/`PIV15` and normal SL for others).
+- **15m India VIX Divergence badge (`paper_trade.py`) — flag only, NOT a hard block**
+  - Compares entry side against completed 3-bar (`15m`) `%` change in `NSE_INDEX|India VIX` (`_VIX_15M_CHG`).
+  - `CE` w/ `VIX 15m > 0%` or `PE` w/ `VIX 15m <= 0%` → `🔥 VIX DIVERGENCE` (uncrowded fuel); opposite → `🟡 VIX CROWDED`.
+  - *2yr (`2024-12-23 -> 2026-12-22`, `<09:45` gate):* `NIFTY` (`n=294`, cost `2.0`): uncrowded **`PF 1.76`** (`Y1: 1.27 / Y2: 2.24`, `+2,922.7 pts`) vs crowded `PF 1.12` (`+734.6 pts`). `SENSEX` (`n=539`, cost `6.0`): uncrowded **`PF 1.96`** (`Y1: 1.47 / Y2: 2.71`, `+12,254.6 pts`) vs crowded `PF 1.25` (`+8,825.7 pts`). Held on all 4 subsets (`NIFTY CE/PE`, `SENSEX CE/PE`).
