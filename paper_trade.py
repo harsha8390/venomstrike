@@ -9,7 +9,7 @@ Usage:
   python3 tools/paper_trade.py                  # live 5m loop (09:15-15:20 IST)
   python3 tools/paper_trade.py --test-warmup    # verify Upstox warmup + contract lookup + quote API
 """
-import argparse, csv, datetime as dt, json, os, smtplib, sys, time as time_mod, urllib.parse, urllib.request
+import argparse, csv, datetime as dt, html, json, os, re, smtplib, sys, time as time_mod, urllib.parse, urllib.request
 from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import Literal, Optional
@@ -128,6 +128,34 @@ def fetch_quote(token: str, instrument_key: str) -> tuple[float, float, float]:
     return (ltp, bid, ask)
 
 
+def _fmt_sym(sym: str) -> str:
+    """Insert spaces between index, expiry date, strike, and CE/PE (e.g. SENSEX 2026-12-24 83200 PE)."""
+    return re.sub(r"^([A-Z]+)(\d{4}-\d{2}-\d{2})(\d+)(CE|PE)$", r"\1 \2 \3 \4", str(sym))
+
+
+def _to_telegram_html(title: str, body: str) -> str:
+    """Render safe Telegram HTML (bold labels + tinted <code> highlights; no RGB colors in Telegram API)."""
+    out_lines = [f"<b>{html.escape(title)}</b>"]
+    for raw in body.splitlines():
+        line = html.escape(raw)
+        if line.startswith(("🎯 Opt Target:", "🛑 Opt SL:", "💵 Opt Ask:")):
+            lbl, _, rest = line.partition(":")
+            # Highlight key numeric values inside tinted monospace pills
+            rest_hl = re.sub(r"(~?\d+(?:\.\d+)?(?:\s*\(\+[12]R\))?)", r"<code>\1</code>", rest, count=2)
+            line = f"<b>{lbl}:</b>{rest_hl}"
+        elif " |  " in line and ("BUY CE" in line or "BUY PE" in line):
+            left, _, right = line.partition("  |  ")
+            line = f"<b>{left}</b>  |  <code>{right}</code>"
+        elif line.startswith(("📊 ", "📦 ", "📝 ", "🕒 ")):
+            lbl, _, rest = line.partition(":")
+            if rest:
+                line = f"<b>{lbl}:</b>{rest}"
+        elif line.startswith("🧠 Setup Check:"):
+            line = f"<b>{line}</b>"
+        out_lines.append(line)
+    return "\n".join(out_lines)
+
+
 def notify(title: str, body: str) -> None:
     """Send mobile/email alert via ntfy.sh, Telegram, and/or Gmail SMTP if configured in .env."""
     stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S IST")
@@ -150,7 +178,11 @@ def notify(title: str, body: str) -> None:
     tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if tg_tok and tg_chat:
         try:
-            payload = urllib.parse.urlencode({"chat_id": tg_chat, "text": f"{title}\n{body}"}).encode("utf-8")
+            payload = urllib.parse.urlencode({
+                "chat_id": tg_chat,
+                "text": _to_telegram_html(title, body),
+                "parse_mode": "HTML",
+            }).encode("utf-8")
             urllib.request.urlopen(f"https://api.telegram.org/bot{tg_tok}/sendMessage", data=payload, timeout=10)
         except Exception as e:
             print(f"[WARN] Telegram alert failed: {e}")
@@ -259,7 +291,7 @@ def log_trade(row: dict) -> None:
         w.writerow({c: row.get(c, "") for c in cols})
 
     act = row.get("action", "")
-    sym = row.get("symbol", "")
+    sym = _fmt_sym(row.get("symbol", ""))
     strat = row.get("strategy", "")
     side = row.get("side", "")
     pnl = row.get("pnl_realistic", "")
@@ -487,7 +519,7 @@ class Ifvg50ptEngine:
                 con = resolve_contract(contracts, ts.date(), c, opt, step=50, strike_offset=0, roll_0dte=True)
                 if con:
                     ltp, bid, ask = fetch_quote(token, con["instrument_key"])
-                    sym = f"NIFTY{con['expiry']}{int(con['strike_price'])}{opt}"
+                    sym = f"NIFTY {con['expiry']} {int(con['strike_price'])} {opt}"
                     self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": d_str,
                                 "sl": sl, "tgt": tgt, "entry_spot": c, "entry_ltp": ltp, "entry_ask": ask}
                     print(f"[PAPER ENTRY] {ts} ifvg_v2_50pt BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} (spread={ask-bid:.2f}) SL={sl:.1f} Tgt={tgt:.1f}")
@@ -626,7 +658,7 @@ class Index1015Bb15Engine:
                 return
             # Fixed 1-lot cap (prevents 4+ lot OTM-3 spikes on small accounts; see HARDCODED_DECISIONS.md)
             lots = 1
-            sym = f"{self.tag.split('_')[0].upper()}{con['expiry']}{int(con['strike_price'])}{opt}"
+            sym = f"{self.tag.split('_')[0].upper()} {con['expiry']} {int(con['strike_price'])} {opt}"
             sl = (c - self.sl_pts) if direction == "long" else (c + self.sl_pts)
             self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
                         "sl": sl, "t1_pts": t1_pts, "entry_spot": c, "ext": c, "t1_hit": False, "entry_ltp": ltp, "entry_ask": ask,
@@ -1026,7 +1058,7 @@ class MarketLabEngine:
         if con:
             ltp, bid, ask = fetch_quote(token, con["instrument_key"])
             sym_pfx = self.tag.split("_")[0].upper()
-            sym = f"{sym_pfx}{con['expiry']}{int(con['strike_price'])}{opt}"
+            sym = f"{sym_pfx} {con['expiry']} {int(con['strike_price'])} {opt}"
             tp_spot = None
             if self.exit_mode == "rr08":
                 tp_spot = c + 0.8 * r if direction == "long" else c - 0.8 * r
@@ -1139,7 +1171,7 @@ class SensexFutEmaVwapEngine:
                 con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
                 if con:
                     ltp, bid, ask = fetch_quote(token, con["instrument_key"])
-                    sym = f"SENSEX{con['expiry']}{int(con['strike_price'])}{opt}"
+                    sym = f"SENSEX {con['expiry']} {int(con['strike_price'])} {opt}"
                     r = (c - sl) if direction == "long" else (sl - c)
                     tp = c + 2.0 * r if direction == "long" else c - 2.0 * r
                     self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,

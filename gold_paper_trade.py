@@ -8,8 +8,10 @@
 import argparse
 import datetime as dt
 import gzip
+import html
 import json
 import os
+import re
 import sys
 import time as time_mod
 import urllib.parse
@@ -43,6 +45,28 @@ def api_get(url: str, token: str) -> dict:
         return json.load(r)
 
 
+def _to_telegram_html(title: str, body: str) -> str:
+    """Render safe Telegram HTML (bold labels + tinted <code> highlights; no RGB colors in Telegram API)."""
+    out_lines = [f"<b>{html.escape(title)}</b>"]
+    for raw in body.splitlines():
+        line = html.escape(raw)
+        if line.startswith(("🎯 Opt Target:", "🛑 Opt SL:", "💵 Opt Ask:")):
+            lbl, _, rest = line.partition(":")
+            rest_hl = re.sub(r"(~?\d+(?:\.\d+)?(?:\s*\(\+[12]R\))?)", r"<code>\1</code>", rest, count=2)
+            line = f"<b>{lbl}:</b>{rest_hl}"
+        elif " |  " in line and ("BUY CE" in line or "BUY PE" in line):
+            left, _, right = line.partition("  |  ")
+            line = f"<b>{left}</b>  |  <code>{right}</code>"
+        elif line.startswith(("📊 ", "📦 ", "📝 ", "🕒 ", "💰 ", "🛑 New SL")):
+            lbl, _, rest = line.partition(":")
+            if rest:
+                line = f"<b>{lbl}:</b>{rest}"
+        elif line.startswith("🧠 Setup Check:"):
+            line = f"<b>{line}</b>"
+        out_lines.append(line)
+    return "\n".join(out_lines)
+
+
 def notify(title: str, body: str) -> None:
     stamp = dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
     if "Sent:" not in body:
@@ -64,7 +88,11 @@ def notify(title: str, body: str) -> None:
     tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if tg_tok and tg_chat:
         try:
-            payload = urllib.parse.urlencode({"chat_id": tg_chat, "text": f"{title}\n{body}"}).encode("utf-8")
+            payload = urllib.parse.urlencode({
+                "chat_id": tg_chat,
+                "text": _to_telegram_html(title, body),
+                "parse_mode": "HTML",
+            }).encode("utf-8")
             urllib.request.urlopen(f"https://api.telegram.org/bot{tg_tok}/sendMessage", data=payload, timeout=10)
         except Exception as e:
             print(f"[WARN] Telegram failed: {e}")
