@@ -309,6 +309,12 @@ def log_trade(row: dict) -> None:
             setup_lines.append("⚠️ EARLY SESSION (<09:45 IST): High opening whipsaw risk — respect Strategy SL; avoid chasing late.")
         if "orb_2bar" in strat:
             setup_lines.append("⚠️ 2026-REGIME ENGINE: PF 1.44 in 2026 (0.94 in choppy 2025) — size carefully.")
+        if strat.endswith("_08r"):
+            hhmm = ts_str[11:16]
+            if "10:30" <= hhmm < "12:00":
+                setup_lines.append("⚠️ CHOP WINDOW (10:30-12:00 IST): 2yr SENSEX 0.75R PF drops to 1.01.")
+            elif "12:00" <= hhmm <= "14:35":
+                setup_lines.append("🔥 PRIME SCALP WINDOW (12:00-14:35 IST): 2yr SENSEX 0.75R PF 1.72-2.00.")
         if _VRP_LINE:
             setup_lines.append(_VRP_LINE)
         if setup_lines:
@@ -1199,6 +1205,8 @@ def main():
         MarketLabEngine("sensex_15m_or_low_sweep", "or_low_sweep", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
         MarketLabEngine("sensex_5m_pdh_break", "pdh_break", tf_min=5, exit_mode="be06_rr15", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_bb_squeeze", "bb_squeeze", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_bb_squeeze_08r", "bb_squeeze", tf_min=15, exit_mode="rr08", step=100, lot_size=20),
+        MarketLabEngine("sensex_5m_pdh_break_08r", "pdh_break", tf_min=5, exit_mode="rr08", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_marubozu_hod", "marubozu_hod", tf_min=15, exit_mode="rr08", step=100, lot_size=20),
     ]
     ml_bnf_engines = [
