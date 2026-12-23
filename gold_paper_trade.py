@@ -6,6 +6,7 @@
 - Sends Telegram + ntfy alerts whenever the latest closed 1H bar triggers an ENTRY or EXIT.
 """
 import argparse
+import csv
 import datetime as dt
 import gzip
 import html
@@ -21,6 +22,22 @@ from zoneinfo import ZoneInfo
 IST = ZoneInfo("Asia/Kolkata")
 _SILVER_INTRADAY_DIR: int | None = None
 HERE = os.path.dirname(os.path.abspath(__file__))
+MCX_LEDGER = os.path.join(os.path.dirname(HERE), "paper_trades", "mcx_trades.csv")
+
+
+def log_mcx_trade(row: dict) -> None:
+    os.makedirs(os.path.dirname(MCX_LEDGER), exist_ok=True)
+    exists = os.path.exists(MCX_LEDGER)
+    cols = [
+        "timestamp", "asset", "strategy", "tf", "action", "side",
+        "fut_symbol", "opt_symbol", "fut_price", "sl", "hsl", "tp",
+        "pnl_pts", "fut_pnl_rs", "opt_ltp", "opt_bid", "opt_ask", "reason",
+    ]
+    with open(MCX_LEDGER, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        if not exists:
+            w.writeheader()
+        w.writerow({c: row.get(c, "") for c in cols})
 
 
 def load_token() -> str:
@@ -706,6 +723,26 @@ def _dispatch_alerts(
                 f"📊 Option Now: {osym} | LTP: {oltp} (Bid/Ask: {obid}/{oask})"
             )
         print(f"{title}\n{body}")
+        log_mcx_trade({
+            "timestamp": bar_ts.isoformat(),
+            "asset": asset_tag,
+            "strategy": tag,
+            "tf": tf_label,
+            "action": act,
+            "side": opt_type,
+            "fut_symbol": fut.get("trading_symbol", ""),
+            "opt_symbol": osym,
+            "fut_price": round(float(px), 2),
+            "sl": round(float(p_info.get("sl", 0.0)), 2) if p_info.get("sl") is not None else "",
+            "hsl": round(float(p_info["hsl"]), 2) if "hsl" in p_info and p_info["hsl"] is not None else "",
+            "tp": round(float(p_info["tp"]), 2) if "tp" in p_info and p_info["tp"] is not None else "",
+            "pnl_pts": round(float(pnl_pts), 2) if act not in ("ENTRY", "REENTRY", "BE_LOCK") else "",
+            "fut_pnl_rs": round(float(pnl_pts) * lot_mult, 0) if act not in ("ENTRY", "REENTRY", "BE_LOCK") else "",
+            "opt_ltp": oltp,
+            "opt_bid": obid,
+            "opt_ask": oask,
+            "reason": reason,
+        })
         notify(title, body)
 
 
@@ -824,6 +861,24 @@ def _check_live_mcx_sl(
         if hit_sl and (tag, p["ts"], "sl") not in alerted:
             alerted.add((tag, p["ts"], "sl"))
             pnl_pts = (ltp - p["ent"]) if is_l else (p["ent"] - ltp)
+            lot_mult = 5.0 if asset_tag == "SILVER" else 10.0
+            log_mcx_trade({
+                "timestamp": dt.datetime.now(IST).isoformat(timespec="seconds"),
+                "asset": asset_tag,
+                "strategy": tag,
+                "tf": "live",
+                "action": "LIVE_SL",
+                "side": p["opt"],
+                "fut_symbol": fut.get("trading_symbol", ""),
+                "opt_symbol": "",
+                "fut_price": round(float(ltp), 2),
+                "sl": round(float(p["sl"]), 2),
+                "hsl": round(float(p["hsl"]), 2) if p.get("hsl") is not None else "",
+                "tp": round(float(p["tp"]), 2) if p.get("tp") is not None else "",
+                "pnl_pts": round(float(pnl_pts), 2),
+                "fut_pnl_rs": round(float(pnl_pts) * lot_mult, 0),
+                "reason": "live_sl",
+            })
             notify(
                 f"[{asset_tag} LIVE SL][{tag}] {fut['trading_symbol']} ({p['opt']})",
                 f"🚨 LIVE SL HIT ({tag} {p['opt']})\n"
@@ -832,6 +887,24 @@ def _check_live_mcx_sl(
         elif hit_tp and (tag, p["ts"], "tp") not in alerted:
             alerted.add((tag, p["ts"], "tp"))
             pnl_pts = (ltp - p["ent"]) if is_l else (p["ent"] - ltp)
+            lot_mult = 5.0 if asset_tag == "SILVER" else 10.0
+            log_mcx_trade({
+                "timestamp": dt.datetime.now(IST).isoformat(timespec="seconds"),
+                "asset": asset_tag,
+                "strategy": tag,
+                "tf": "live",
+                "action": "LIVE_TP",
+                "side": p["opt"],
+                "fut_symbol": fut.get("trading_symbol", ""),
+                "opt_symbol": "",
+                "fut_price": round(float(ltp), 2),
+                "sl": round(float(p["sl"]), 2),
+                "hsl": round(float(p["hsl"]), 2) if p.get("hsl") is not None else "",
+                "tp": round(float(p["tp"]), 2) if p.get("tp") is not None else "",
+                "pnl_pts": round(float(pnl_pts), 2),
+                "fut_pnl_rs": round(float(pnl_pts) * lot_mult, 0),
+                "reason": "live_tp",
+            })
             notify(
                 f"[{asset_tag} LIVE TP][{tag}] {fut['trading_symbol']} ({p['opt']})",
                 f"🎯 LIVE TARGET HIT ({tag} {p['opt']})\n"
