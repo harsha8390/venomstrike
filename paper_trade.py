@@ -996,6 +996,10 @@ class MarketLabEngine:
             return
 
         direction, sl = sig
+        if self.tag.endswith("_08r") and (h - l) > 0:
+            wick_ratio = ((h - c) / (h - l)) if direction == "long" else ((c - l) / (h - l))
+            if wick_ratio > 0.35:
+                return
         r = (c - sl) if direction == "long" else (sl - c)
         if self.atr is None or r <= 0.1 * self.atr:
             return
@@ -1309,9 +1313,9 @@ def main():
                 f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
             )
             break
-        secs = (3 - (now.minute % 3)) * 60 - now.second + 5
+        secs = (5 - (now.minute % 5)) * 60 - now.second + 6
         if secs <= 0:
-            secs += 180
+            secs += 300
         time_mod.sleep(secs)
         try:
             nf_list = fetch_5m_candles(token, NIFTY_KEY, days_back=2)
