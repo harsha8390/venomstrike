@@ -624,11 +624,20 @@ def _dispatch_alerts(
                 spot_tgt_txt = "23:10 IST EOD"
 
             opt_sl_str = f"~{max(1.0, round(opt_ref_px - risk_pts * 0.50, 1))}" if opt_ref_px > 0 else "—"
-            opt_tp_str = (
-                f"~{round(opt_ref_px + abs(p_info['tp'] - px) * 0.50, 1)}"
-                if (opt_ref_px > 0 and "tp" in p_info and act == "ENTRY")
-                else spot_tgt_txt
-            )
+            sgn = 1.0 if opt_type == "CE" else -1.0
+            if "tp" in p_info and act == "ENTRY":
+                opt_tp_str = f"~{round(opt_ref_px + abs(p_info['tp'] - px) * 0.50, 1)}" if opt_ref_px > 0 else spot_tgt_txt
+            elif risk_pts > 0:
+                t1r = px + sgn * risk_pts
+                t2r = px + sgn * 2.0 * risk_pts
+                spot_tgt_txt = f"{t1r:.1f} (+1R) / {t2r:.1f} (+2R) [{spot_tgt_txt}]"
+                opt_tp_str = (
+                    f"~{round(opt_ref_px + risk_pts * 0.50, 1)} (+1R) / ~{round(opt_ref_px + 2 * risk_pts * 0.50, 1)} (+2R)"
+                    if opt_ref_px > 0 else spot_tgt_txt
+                )
+            else:
+                opt_tp_str = spot_tgt_txt
+            hard_sl_txt = f" | Hard 2R: {p_info['hsl']:.1f}" if "hsl" in p_info else ""
             lot_cost = opt_ref_px * lot_mult
             if act == "REENTRY":
                 vr = vol_ratio if vol_ratio is not None else 0.0
@@ -647,7 +656,7 @@ def _dispatch_alerts(
                 f"💵 Opt Ask: {oask}   (LTP: {oltp} | Bid/Ask: {obid}/{oask})\n"
                 f"📦 ~Rs {lot_cost:,.0f} / lot ({unit_lbl})\n\n"
                 f"🎯 Opt Target: {opt_tp_str}   ({sym_lbl}: {spot_tgt_txt})\n"
-                f"🛑 Opt SL:     {opt_sl_str}   ({sym_lbl}: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts)\n\n"
+                f"🛑 Opt SL:     {opt_sl_str}   ({sym_lbl}: {p_info['sl']:.1f} | Risk {risk_pts:.0f} pts{hard_sl_txt})\n\n"
                 f"📊 {sym_lbl} Now: {ltp} ({tf_label} Close: {px:.1f})  |  🕒 {bar_ts.strftime('%H:%M')}\n\n"
                 f"🧠 Setup Check:\n{notes}"
             )

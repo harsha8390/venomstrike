@@ -277,13 +277,21 @@ def log_trade(row: dict) -> None:
         delta = 0.35 if "otm3" in strat else 0.50
 
         opt_sl_str, opt_tp_str = "—", "Trailing / EOD"
+        spot_tp_disp = spot_tp1 or "Trail/EOD"
         try:
-            if spot_f > 0 and ask_f > 0 and spot_sl:
-                sl_f = float(str(spot_sl).split()[0])
-                opt_sl_str = f"~{max(1.0, round(ask_f - abs(spot_f - sl_f) * delta, 1))}"
+            sl_f = float(str(spot_sl).split()[0]) if spot_sl else 0.0
+            r_pts = abs(spot_f - sl_f) if (spot_f > 0 and sl_f > 0) else 0.0
+            if spot_f > 0 and ask_f > 0 and sl_f > 0:
+                opt_sl_str = f"~{max(1.0, round(ask_f - r_pts * delta, 1))}"
             if spot_f > 0 and ask_f > 0 and spot_tp1:
-                tp_f = float(str(spot_tp1).split()[0])
-                opt_tp_str = f"~{round(ask_f + abs(tp_f - spot_f) * delta, 1)}"
+                try:
+                    tp_f = float(str(spot_tp1).split()[0])
+                    opt_tp_str = f"~{round(ask_f + abs(tp_f - spot_f) * delta, 1)}"
+                except ValueError:
+                    if r_pts > 0:
+                        sgn = 1.0 if side == "CE" else -1.0
+                        opt_tp_str = f"~{round(ask_f + r_pts * delta, 1)} (+1R) / ~{round(ask_f + 2 * r_pts * delta, 1)} (+2R)"
+                        spot_tp_disp = f"{spot_f + sgn * r_pts:.1f} (+1R) / {spot_f + sgn * 2 * r_pts:.1f} (+2R)"
         except Exception:
             pass
 
@@ -296,7 +304,7 @@ def log_trade(row: dict) -> None:
             f"💵 Opt Ask: {ask_f}   (LTP: {ltp_f} | Bid/Ask: {bid_f}/{ask_f})",
             f"📦 Size: {lots or '1 lot'}",
             "",
-            f"🎯 Opt Target: {opt_tp_str}   (Spot: {spot_tp1 or 'Trail/EOD'})",
+            f"🎯 Opt Target: {opt_tp_str}   (Spot: {spot_tp_disp})",
             f"🛑 Opt SL:     {opt_sl_str}   (Spot: {spot_sl})  [delta ~{delta:.2f}]",
             "",
             f"📊 Spot Now: {spot_f}  |  🕒 {ts_str}",
