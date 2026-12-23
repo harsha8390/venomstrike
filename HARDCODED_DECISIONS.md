@@ -36,5 +36,6 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
 - **MCX `PDH15`/`PIV15` entry suppression (`gold_paper_trade.py`)**
   - Skip if `hour >= 18` (`PF 0.82–0.85`), `DON10 is None` (`PIV15` drops `1.79 → 1.14`), or `vol_ratio >= 2.5x` (28d climax traps: `GOLDM PDH PF 0.54`, `SILVERM PDH PF 0.69`).
   - Morning window (`09:00–13:00 IST`) tagged `PRIME` (`6.5m PF 1.86–1.90` vs `13:00–18:00` `PF 1.46–1.68`).
+  - **`SILVERM` intraday direction flag on `GOLDM` `PDH15`/`PIV15` — flag only, NOT a hard block** (`6.5m`, `2-Bar Close`): Aligned w/ `SILVERM` (`n=84`, `47.6%` WR, `+23,392.9` pts, **`PF 1.88`**) vs Diverging (`n=30`, `43.3%` WR, `-2,967.7` pts, **`PF 0.74`**). `SILVERM` runs first each cycle so the direction flag is fresh.
 - **All notifications carry `🕒 Sent: YYYY-MM-DD HH:MM:SS IST`** inside `notify()`.
 - **3m live Spot/Futures SL & TP checks** between bar closes (`paper_trade.py` checks Spot; `gold_paper_trade.py` checks `2.0R` hard stop for `PDH15`/`PIV15` and normal SL for others).

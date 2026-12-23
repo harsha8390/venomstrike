@@ -17,6 +17,7 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
+_SILVER_INTRADAY_DIR: int | None = None
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -553,6 +554,12 @@ def _build_conviction_notes(
             notes.append(f"✅ HIGH-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (1.2x-1.5x — good participation).")
         else:
             notes.append(f"⚠️ LOW-VOL BREAKOUT: {vol_ratio:.2f}x avg volume (<1.2x — higher snap-back bounce risk; size 1 lot).")
+    if tag in ("PDH15", "PIV15") and _SILVER_INTRADAY_DIR is not None:
+        gdir = 1 if p_info["dir"] == "long" else -1
+        if gdir == _SILVER_INTRADAY_DIR:
+            notes.append("✅ SILVERM ALIGNED: Same intraday direction as SILVERM (6.5m PF 1.88, WR 47.6%).")
+        else:
+            notes.append("⚠️ SILVERM DIVERGING: Opposite to SILVERM intraday direction (6.5m PF 0.74, net loser).")
     return "\n".join(notes)
 
 
@@ -688,6 +695,11 @@ def eval_once(
     last_1h_ts = bars_1h[-1][0]
     last_15m_ts = bars_15m[-1][0]
     last_close = bars_15m[-1][4]
+    if asset_tag == "SILVER":
+        global _SILVER_INTRADAY_DIR
+        today_bars = [b for b in bars_15m if b[0].date() == last_15m_ts.date()]
+        if today_bars:
+            _SILVER_INTRADAY_DIR = 1 if last_close >= today_bars[0][1] else -1
     positions: dict[str, dict | None] = {}
     events_1h: list[tuple[str, tuple]] = []
     events_15m: list[tuple[str, tuple]] = []
@@ -810,12 +822,12 @@ def main():
     ag_fut, ag_opts = fetch_mcx_instrument("SILVERM")
     reentry_sent: set[tuple[str, dt.datetime, str]] = set()
     ag_reentry: set[tuple[str, dt.datetime, str]] = set()
-    seen_1h, seen_15m, positions, last_c = eval_once(
-        token, fut, opts, send_alerts=not args.test_run, reentry_sent=reentry_sent
-    )
     ag_1h, ag_15m, ag_pos, ag_c = eval_once(
         token, ag_fut, ag_opts, send_alerts=not args.test_run, reentry_sent=ag_reentry,
         asset_tag="SILVER", lot_mult=5.0, unit_lbl="SILVERM 5kg", sym_lbl="SILVERM",
+    )
+    seen_1h, seen_15m, positions, last_c = eval_once(
+        token, fut, opts, send_alerts=not args.test_run, reentry_sent=reentry_sent
     )
 
     if args.test_run or not args.loop:
