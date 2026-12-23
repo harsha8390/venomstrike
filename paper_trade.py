@@ -978,6 +978,14 @@ class MarketLabEngine:
                 if not p["be_hit"] and ((is_l and h >= p["ent"] + be_mult * p["r"]) or (not is_l and l <= p["ent"] - be_mult * p["r"])):
                     p["be_hit"] = True
                     p["sl"] = max(p["sl"], p["ent"]) if is_l else min(p["sl"], p["ent"])
+            elif self.exit_mode in ("step_lock", "step_lock_td") and p["r"] > 0:
+                fav = ((p["ext"] - p["ent"]) if is_l else (p["ent"] - p["ext"])) / p["r"]
+                step = 0.5 if (self.exit_mode == "step_lock_td" and ts.time() >= dt.time(14, 15)) else 1.0
+                if fav >= step:
+                    lock = (int(fav / step) - 1) * step * p["r"]
+                    if lock >= 0:
+                        p["be_hit"] = True
+                        p["sl"] = max(p["sl"], p["ent"] + lock) if is_l else min(p["sl"], p["ent"] - lock)
 
         if mins % self.tf_min == 0 or self.cur_bar is None:
             self.cur_bar = [ts, o, h, l, c]
@@ -1027,6 +1035,10 @@ class MarketLabEngine:
                 tp_desc = f"{tp_spot:.1f} (3R)"
             elif self.exit_mode == "trail":
                 tp_desc = f"BE @ +1R ({r:.0f}pts) / Trail 2.5x ATR"
+            elif self.exit_mode == "step_lock":
+                tp_desc = f"Step-Lock (BE@1R, +1R@2R, +2R@3R | R={r:.0f}pts)"
+            elif self.exit_mode == "step_lock_td":
+                tp_desc = f"Step-Lock TD (1R steps, 0.5R >=14:15 | R={r:.0f}pts)"
             else:
                 tp_desc = "EOD 15:15 IST"
             self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
@@ -1189,9 +1201,9 @@ def main():
     sx_eng = Index1015Bb15Engine("sensex_1015_otm3_bb15", step=100, sl_pts=100.0, bb_min=100.0, bb_max=250.0, alloc_pct=0.20, starting_cash=100000.0)
     fn_eng = Index1015Bb15Engine("finnifty_1015_otm3_bb15", step=50, sl_pts=40.0, bb_min=40.0, bb_max=100.0, alloc_pct=0.20, starting_cash=300000.0)
     ml_nifty_engines = [
-        MarketLabEngine("nifty_1h_cpr_trail", "cpr_breakout", tf_min=60, exit_mode="trail", step=50, lot_size=65),
-        MarketLabEngine("nifty_15m_open_drive", "open_drive", tf_min=15, exit_mode="trail", step=50, lot_size=65),
-        MarketLabEngine("nifty_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="trail", step=50, lot_size=65),
+        MarketLabEngine("nifty_1h_cpr_trail", "cpr_breakout", tf_min=60, exit_mode="step_lock", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_open_drive", "open_drive", tf_min=15, exit_mode="step_lock", step=50, lot_size=65),
+        MarketLabEngine("nifty_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="step_lock", step=50, lot_size=65),
         MarketLabEngine("nifty_5m_nr7_orb", "nr7_orb", tf_min=5, exit_mode="be06_rr2", step=50, lot_size=65),
         MarketLabEngine("nifty_5m_pivot_r1", "pivot_r1", tf_min=5, exit_mode="rr2", step=50, lot_size=65),
         MarketLabEngine("nifty_15m_or_low_sweep", "or_low_sweep", tf_min=15, exit_mode="be05_rr15", step=50, lot_size=65),
@@ -1201,8 +1213,8 @@ def main():
     ]
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
-        MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
-        MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="trail", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="step_lock_td", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="step_lock_td", step=100, lot_size=20),
         MarketLabEngine("sensex_5m_nr7_orb", "nr7_orb", tf_min=5, exit_mode="be05_rr15", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="be06_rr2", step=100, lot_size=20),
         MarketLabEngine("sensex_5m_pivot_r1", "pivot_r1", tf_min=5, exit_mode="rr2", step=100, lot_size=20),
