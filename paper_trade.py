@@ -1192,7 +1192,7 @@ def main():
     ml_sensex_engines = [
         MarketLabEngine("sensex_1h_bos_trail", "bos", tf_min=60, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_order_block", "order_block", tf_min=15, exit_mode="eod", step=100, lot_size=20),
-        MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="rr2", step=100, lot_size=20),
+        MarketLabEngine("sensex_15m_orb_2bar", "orb_2bar", tf_min=15, exit_mode="trail", step=100, lot_size=20),
         MarketLabEngine("sensex_5m_nr7_orb", "nr7_orb", tf_min=5, exit_mode="be05_rr15", step=100, lot_size=20),
         MarketLabEngine("sensex_15m_nr7_orb", "nr7_orb", tf_min=15, exit_mode="be06_rr2", step=100, lot_size=20),
         MarketLabEngine("sensex_5m_pivot_r1", "pivot_r1", tf_min=5, exit_mode="rr2", step=100, lot_size=20),
