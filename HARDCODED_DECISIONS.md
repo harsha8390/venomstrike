@@ -1,0 +1,40 @@
+# Hardcoded Decisions & Rationale
+
+Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `stocks_in_play_scanner.py` — and the data behind it.
+
+## 1. Position Sizing
+- **`Index1015Bb15Engine` (`sensex_1015_otm3_bb15`, `finnifty_1015_otm3_bb15`): Fixed `lots = 1`**
+  - *Previously:* `alloc_pct = 0.20` on `₹1,00,000` rounded to even lots (`min(50, max(2, (raw_lots // 2) * 2))`) to split `50/50` at `T1`. On cheap `OTM-3` strikes (e.g. `₹193.35`), that silently jumped to `4` lots (`-₹4,232` SL on `2026-12-23` vs `-₹1,058` on `1` lot).
+  - *Now:* Fixed `1` lot with `half_lots = 0` guarded cleanly; hitting `T1` moves SL to breakeven and trails `1.5x ATR15`.
+- **`MarketLabEngine` & `Ifvg50ptEngine`: Fixed `1` lot** (`65` qty `NIFTY`, `20` qty `SENSEX`, `30` qty `BANKNIFTY`).
+
+## 2. Entry Timing & Session Guards
+- **Skip `< 09:45 IST` in `MarketLabEngine` (`paper_trade.py`)**
+  - *Why (2yr, 512 days):* `SENSEX < 09:45` was net negative (**`PF 0.95`**, `-746.4` pts vs `>=09:45` `PF 1.37`, `+29,631.4` pts). `NIFTY` improved **`PF 1.36 → 1.48`** by skipping weak early entries (`PF 1.14`).
+- **Strict Mon–Fri market-hours startup guards (all 3 scripts)**
+  - `paper_trade.py`: `09:00–15:20 IST` (+ silent startup replay `live=False` for today's earlier bars).
+  - `gold_paper_trade.py`: `08:55–23:10 IST`.
+  - `stocks_in_play_scanner.py`: `09:00–11:05 IST` (monitors already-alerted open stocks until `15:15 IST`).
+  - *Why:* Delayed GitHub Actions crons previously started at `15:30–16:08` and `00:44` Sat, causing after-hours alert dumps and overnight MCX loops.
+- **Polling aligned to `5m` bar close + `6s` (`paper_trade.py`)**
+  - *Why:* Reduces worst-case alert latency from `180s` (unaligned 3m timer) to `~6s` with fewer API calls.
+
+## 3. Exit Logic
+- **`NIFTY` `step_lock` (`nifty_1h_cpr_trail`, `nifty_15m_open_drive`, `nifty_15m_nr7_orb`)**
+  - `BE@1R`, Lock `+1R@2R`, `+2R@3R`. *2yr (n=302, cost=2pts):* **`PF 1.46`** (`Y1: 1.37 / Y2: 1.53`, `+4,444.8` pts) vs `trail` `PF 1.42`.
+- **`SENSEX` `step_lock_td` (`sensex_15m_orb_2bar`, `sensex_15m_order_block`)**
+  - `1.0R` steps until `14:15`, then `0.5R` steps. *2yr (n=560, cost=6pts):* **`PF 1.48`** (`Y1: 1.47 / Y2: 1.48`, `+23,276.0` pts) vs `trail` `PF 1.37`.
+- **`SENSEX` quick-scalp engines (`sensex_15m_bb_squeeze_08r`, `sensex_5m_pdh_break_08r`)**
+  - `rr08` (`0.8R` TP, `1.0R` SL) + **`wick <= 35%` clean-close gate**. *2yr (n=228, cost=6pts):* **`PF 1.18`** (`Y1: 1.13 / Y2: 1.23`, `+3,049.1` pts vs `+1,346.2` baseline `PF 1.06`).
+- **MCX `PDH15` & `PIV15` (`gold_paper_trade.py`): `2-Bar Close + 2.0R Hard Catastrophe Stop`**
+  - *6.5m:* `GOLDM` WR **`36.0% → 46.5%`**, net **`+12,973 → +20,425` (`+57%`)**, **`PF 1.54`**. `SILVERM` WR **`38.6% → 44.1%`**, net **`+66,492 → +81,369` (`+22%`)**, **`PF 1.83`**.
+  - *Why no `BE@1R` on `PDH15`/`PIV15`:* Gold/Silver routinely retest entry; adding `BE@1R` dropped `GOLDM` net `+20,425 → +14,751`.
+
+## 4. Suppression & Informational Flags
+- **Daily causal `VRP` badge (`India VIX - RV20`) — flag only, NOT a hard block**
+  - *2yr (475d):* `VRP <= 0` → `NIFTY PF 1.82` / `SENSEX PF 1.93` (prime buyer regime). `VRP > +3` → `SENSEX PF 1.11` (still net positive `+3,295`, so flagged rather than blocked).
+- **MCX `PDH15`/`PIV15` entry suppression (`gold_paper_trade.py`)**
+  - Skip if `hour >= 18` (`PF 0.82–0.85`), `DON10 is None` (`PIV15` drops `1.79 → 1.14`), or `vol_ratio >= 2.5x` (28d climax traps: `GOLDM PDH PF 0.54`, `SILVERM PDH PF 0.69`).
+  - Morning window (`09:00–13:00 IST`) tagged `PRIME` (`6.5m PF 1.86–1.90` vs `13:00–18:00` `PF 1.46–1.68`).
+- **All notifications carry `🕒 Sent: YYYY-MM-DD HH:MM:SS IST`** inside `notify()`.
+- **3m live Spot/Futures SL & TP checks** between bar closes (`paper_trade.py` checks Spot; `gold_paper_trade.py` checks `2.0R` hard stop for `PDH15`/`PIV15` and normal SL for others).

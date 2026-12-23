@@ -566,20 +566,21 @@ class Index1015Bb15Engine:
 
 
             if not p["t1_hit"] and ((is_l and h >= p["entry_spot"] + p["t1_pts"]) or (not is_l and l <= p["entry_spot"] - p["t1_pts"])):
-                ltp, bid, ask = fetch_quote(token, p["key"])
                 half = p["half_lots"]
-                qty = half * p["lot_size"]
-                pnl_ltp = (ltp - p["entry_ltp"]) * qty
-                pnl_real = (bid - p["entry_ask"]) * qty
-                self.cash += pnl_real
-                p["rem_lots"] -= half
                 p["t1_hit"] = True
                 p["sl"] = p["entry_spot"]
-                print(f"[PAPER PARTIAL] {ts} {self.tag} {p['symbol']} (t1_partial) x{half} | LTP={ltp} Bid={bid} | PnL_Real=Rs{pnl_real:.0f}")
-                log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
-                           "instrument_key": p["key"], "action": "PARTIAL", "timestamp": ts.isoformat(),
-                           "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
-                           "reason": "t1_partial", "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+                if half > 0:
+                    ltp, bid, ask = fetch_quote(token, p["key"])
+                    qty = half * p["lot_size"]
+                    pnl_ltp = (ltp - p["entry_ltp"]) * qty
+                    pnl_real = (bid - p["entry_ask"]) * qty
+                    self.cash += pnl_real
+                    p["rem_lots"] -= half
+                    print(f"[PAPER PARTIAL] {ts} {self.tag} {p['symbol']} (t1_partial) x{half} | LTP={ltp} Bid={bid} | PnL_Real=Rs{pnl_real:.0f}")
+                    log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                               "instrument_key": p["key"], "action": "PARTIAL", "timestamp": ts.isoformat(),
+                               "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                               "reason": "t1_partial", "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
 
             if p["t1_hit"] and self.atr15:
                 trail = (p["ext"] - 1.5 * self.atr15) if is_l else (p["ext"] + 1.5 * self.atr15)
@@ -615,8 +616,8 @@ class Index1015Bb15Engine:
             px = ask if ask > 0 else ltp
             if px <= 0:
                 return
-            raw_lots = int((self.cash * self.alloc_pct) // (px * lot_sz))
-            lots = min(50, max(2, (raw_lots // 2) * 2))
+            # Fixed 1-lot cap (prevents 4+ lot OTM-3 spikes on small accounts; see HARDCODED_DECISIONS.md)
+            lots = 1
             sym = f"{self.tag.split('_')[0].upper()}{con['expiry']}{int(con['strike_price'])}{opt}"
             sl = (c - self.sl_pts) if direction == "long" else (c + self.sl_pts)
             self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": direction,
