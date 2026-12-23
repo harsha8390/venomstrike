@@ -272,21 +272,32 @@ def run_15m_level_replay(
 
         if pos is not None:
             is_l = pos["dir"] == "long"
-            if (is_l and o <= pos["sl"]) or (not is_l and o >= pos["sl"]):
+            hsl = pos.get("hsl", pos["sl"])
+            if (is_l and o <= hsl) or (not is_l and o >= hsl):
                 pnl_pts = (o - pos["ent"]) if is_l else (pos["ent"] - o)
                 if ts == last_bar_ts:
-                    latest_event = ("EXIT", pos, o, pnl_pts, "gap_sl")
+                    latest_event = ("EXIT", pos, o, pnl_pts, "gap_hard_sl")
                 pos = None
-            elif (is_l and l <= pos["sl"]) or (not is_l and h >= pos["sl"]):
-                pnl_pts = (pos["sl"] - pos["ent"]) if is_l else (pos["ent"] - pos["sl"])
+            elif (is_l and l <= hsl) or (not is_l and h >= hsl):
+                pnl_pts = (hsl - pos["ent"]) if is_l else (pos["ent"] - hsl)
                 if ts == last_bar_ts:
-                    latest_event = ("EXIT", pos, pos["sl"], pnl_pts, "sl")
+                    latest_event = ("EXIT", pos, hsl, pnl_pts, "hard_sl_2r")
                 pos = None
             elif ts.time() >= dt.time(23, 0):
                 pnl_pts = (c - pos["ent"]) if is_l else (pos["ent"] - c)
                 if ts == last_bar_ts:
                     latest_event = ("EXIT", pos, c, pnl_pts, "eod")
                 pos = None
+            else:
+                if (is_l and c <= pos["sl"]) or (not is_l and c >= pos["sl"]):
+                    pos["sl_cnt"] = pos.get("sl_cnt", 0) + 1
+                else:
+                    pos["sl_cnt"] = 0
+                if pos["sl_cnt"] >= 2:
+                    pnl_pts = (c - pos["ent"]) if is_l else (pos["ent"] - c)
+                    if ts == last_bar_ts:
+                        latest_event = ("EXIT", pos, c, pnl_pts, "sl_2bar_close")
+                    pos = None
             prev_c = c; k_day += 1
             continue
 
@@ -296,13 +307,15 @@ def run_15m_level_replay(
         ):
             if c > hi_lvl and prev_c <= hi_lvl:
                 sl = min(low3) - 0.2 * atr15
-                pos = {"dir": "long", "opt": "CE", "ent": c, "sl": sl, "ts": ts}
+                r_pts = c - sl
+                pos = {"dir": "long", "opt": "CE", "ent": c, "sl": sl, "hsl": c - 2.0 * r_pts, "sl_cnt": 0, "ts": ts}
                 traded_today = True
                 if ts == last_bar_ts:
                     latest_event = ("ENTRY", pos, c, 0.0, f"{mode}_breakout")
             elif c < lo_lvl and prev_c >= lo_lvl:
                 sl = max(high3) + 0.2 * atr15
-                pos = {"dir": "short", "opt": "PE", "ent": c, "sl": sl, "ts": ts}
+                r_pts = sl - c
+                pos = {"dir": "short", "opt": "PE", "ent": c, "sl": sl, "hsl": c + 2.0 * r_pts, "sl_cnt": 0, "ts": ts}
                 traded_today = True
                 if ts == last_bar_ts:
                     latest_event = ("ENTRY", pos, c, 0.0, f"{mode}_breakdown")
@@ -512,8 +525,10 @@ def _build_conviction_notes(
     elif tf_label == "15m":
         if bar_ts.hour >= 18:
             notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
+        elif bar_ts.hour < 13:
+            notes.append("🔥 PRIME MORNING WINDOW (09:00-13:00 IST): 6.5m PF 1.86-1.90 (best edge for EOD runners).")
         else:
-            notes.append("🔥 PRIME WINDOW: Pre-18:00 IST breakout (2yr PF 1.76-1.99).")
+            notes.append("✅ GOOD WINDOW (13:00-18:00 IST): 6.5m PF 1.46-1.68.")
 
         if don10 is None:
             notes.append("⚠️ CAUTION: DON10 is flat (no 1H breakout yet — PIV15 drops from PF 1.79 to 1.14 when DON10 is flat).")
@@ -754,7 +769,8 @@ def _check_live_mcx_sl(
         if p is None:
             continue
         is_l = p["dir"] == "long"
-        hit_sl = (is_l and ltp <= p["sl"]) or (not is_l and ltp >= p["sl"])
+        check_sl = p.get("hsl", p["sl"])
+        hit_sl = (is_l and ltp <= check_sl) or (not is_l and ltp >= check_sl)
         hit_tp = p.get("tp") is not None and ((is_l and ltp >= p["tp"]) or (not is_l and ltp <= p["tp"]))
         if hit_sl and (tag, p["ts"], "sl") not in alerted:
             alerted.add((tag, p["ts"], "sl"))
