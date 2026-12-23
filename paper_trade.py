@@ -22,6 +22,35 @@ FINNIFTY_KEY = "NSE_INDEX|Nifty Fin Service"
 BANKNIFTY_KEY = "NSE_INDEX|Nifty Bank"
 LEDGER = os.path.join(ROOT, "paper_trades", "trades.csv")
 LOT_SIZE = 65
+_VRP_LINE = ""
+
+
+def compute_vrp_line(token: str, today: dt.date) -> str:
+    """Compute strictly causal prior-close VRP (India VIX - RV20) regime badge."""
+    import math
+    try:
+        end = today - dt.timedelta(days=1)
+        start = today - dt.timedelta(days=60)
+        def _daily(k: str) -> dict[dt.date, float]:
+            qk = urllib.parse.quote(k, safe="")
+            cs = api_get(f"https://api.upstox.com/v3/historical-candle/{qk}/days/1/{end}/{start}", token).get("data", {}).get("candles", [])
+            return {dt.datetime.fromisoformat(r[0]).date(): float(r[4]) for r in cs}
+        vix = _daily("NSE_INDEX|India VIX")
+        nif = _daily(NIFTY_KEY)
+        dates = sorted(set(vix) & set(nif))
+        if len(dates) < 22:
+            return ""
+        rets = [math.log(nif[dates[i]] / nif[dates[i - 1]]) for i in range(len(dates) - 20, len(dates))]
+        rv20 = math.sqrt(sum(r * r for r in rets) / len(rets) * 252.0) * 100.0
+        vix_last = vix[dates[-1]]
+        vrp = vix_last - rv20
+        if vrp <= 0:
+            return f"🟢 VRP {vrp:+.2f} (VIX {vix_last:.1f} vs RV20 {rv20:.1f}): Prime buyer regime (2yr PF 1.82–1.93)."
+        if vrp > 3.0:
+            return f"⚠️ HIGH VRP {vrp:+.2f} (VIX {vix_last:.1f} vs RV20 {rv20:.1f}): Expensive opts (SENSEX PF 1.11)."
+        return f"🟡 VRP {vrp:+.2f} (VIX {vix_last:.1f} vs RV20 {rv20:.1f}): Normal regime (PF 1.39)."
+    except Exception:
+        return ""
 
 
 def load_token() -> str:
@@ -280,6 +309,8 @@ def log_trade(row: dict) -> None:
             setup_lines.append("⚠️ EARLY SESSION (<09:45 IST): High opening whipsaw risk — respect Strategy SL; avoid chasing late.")
         if "orb_2bar" in strat:
             setup_lines.append("⚠️ 2026-REGIME ENGINE: PF 1.44 in 2026 (0.94 in choppy 2025) — size carefully.")
+        if _VRP_LINE:
+            setup_lines.append(_VRP_LINE)
         if setup_lines:
             lines.extend(["", "🧠 Setup Check:\n" + "\n".join(setup_lines)])
     else:
@@ -1252,11 +1283,14 @@ def main():
     except Exception as e:
         print(f"[WARN] Orderflow recorder skipped: {e}")
     last_hb = time_mod.monotonic()
+    global _VRP_LINE
+    _VRP_LINE = compute_vrp_line(token, today)
+    vrp_msg = f"\n{_VRP_LINE}" if _VRP_LINE else ""
     notify(
         "[ALIVE] Live Paper Trader Started",
         f"✅ Time: {dt.datetime.now().strftime('%Y-%m-%d %H:%M IST')}\n"
         f"📊 NIFTY: {candles[-1][4]:.1f} | SENSEX: {sx_candles[-1][4]:.1f} | FIN: {fn_candles[-1][4]:.1f} | BNF: {bnf_candles[-1][4]:.1f}\n"
-        f"🧠 Active: 13 engines (3 existing + 8 MarketLab + orb_2bar + ema_vwap) | 3m polling until 15:22 IST.",
+        f"🧠 Active: 13 engines (3 existing + 8 MarketLab + orb_2bar + ema_vwap) | 3m polling until 15:22 IST.{vrp_msg}",
     )
     while True:
         now = dt.datetime.now()
