@@ -389,7 +389,7 @@ def main():
                                     "strat": hit["strat"],
                                     "entry": hit["entry"],
                                     "sl": hit["sl"],
-                                    "tgt": hit["tgt"],
+                                    "tgt": hit.get("tgt", hit["entry"] + 2.0 * (hit["entry"] - hit["sl"])),
                                     "opt_key": opt_info["key"] if opt_info else None,
                                     "opt_symbol": opt_info["symbol"] if opt_info else None,
                                 }
