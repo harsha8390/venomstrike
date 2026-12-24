@@ -43,3 +43,8 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - Compares entry side against completed 3-bar (`15m`) `%` change in `NSE_INDEX|India VIX` (`_VIX_15M_CHG`).
   - `CE` w/ `VIX 15m > 0%` or `PE` w/ `VIX 15m <= 0%` → `🔥 VIX DIVERGENCE` (uncrowded fuel); opposite → `🟡 VIX CROWDED`.
   - *2yr (`2024-12-23 -> 2026-12-22`, `<09:45` gate):* `NIFTY` (`n=294`, cost `2.0`): uncrowded **`PF 1.76`** (`Y1: 1.27 / Y2: 2.24`, `+2,922.7 pts`) vs crowded `PF 1.12` (`+734.6 pts`). `SENSEX` (`n=539`, cost `6.0`): uncrowded **`PF 1.96`** (`Y1: 1.47 / Y2: 2.71`, `+12,254.6 pts`) vs crowded `PF 1.25` (`+8,825.7 pts`). Held on all 4 subsets (`NIFTY CE/PE`, `SENSEX CE/PE`).
+- **`sensex_fut_5m_ema_vwap` close confirmation + Spot strike fix + P1 -> P2 (`paper_trade.py`)**
+  - Fixed wick-only confirmation bug (`h > sig_lvl` / `l < sig_lvl` entered a `CE` on `2026-12-24 13:25`'s `-151.4 pt` red dump bar). Now requires **`c > sig_lvl and c > o`** (long) / **`c < sig_lvl and c < o`** (short).
+  - *5yr SENSEX spot-TWAP proxy (`2022-01-03 -> 2026-12-22`, cost `6.0 pts`):* `wick_only` `n=663, WR 37.6%, PF 0.98 (-880.8 pts, DD 4,344.7)` vs **`close_and_color` `n=366, WR 41.5%, PF 1.07 (+1,734.1 pts, DD 1,728.2)`** — cut Max DD by **60%** and turned a net loser positive.
+  - Passes `spot_ref` (`SENSEX` spot) instead of futures price to `resolve_contract()` so strike selection isn't shifted OTM by the futures basis.
+  - Downgraded from `[P1 HIGH]` to `[P2 MED]` based on 5yr `PF 1.07`.

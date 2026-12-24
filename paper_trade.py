@@ -253,7 +253,7 @@ STRATEGY_EDGE = {
 def _strategy_priority(strat: str) -> tuple[str, str]:
     p1 = (
         "nr7_orb", "pivot_r1", "or_low_sweep", "bb_squeeze",
-        "order_block", "cpr_trail", "bos_trail", "ema_vwap",
+        "order_block", "cpr_trail", "bos_trail",
         "ifvg", "1015",
     )
     p3 = ("banknifty_30m_open_drive", "banknifty_30m_double_bottom")
@@ -1146,7 +1146,7 @@ class SensexFutEmaVwapEngine:
         self.traded_today = False
         self.pos = None
 
-    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, v: float, live: bool, token: str, contracts: list[dict]):
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, v: float, live: bool, token: str, contracts: list[dict], spot_ref: Optional[float] = None):
         self.pv += ((h + l + c) / 3.0) * v
         self.vv += v
         vwap = self.pv / self.vv if self.vv > 0 else c
@@ -1182,18 +1182,19 @@ class SensexFutEmaVwapEngine:
         if live and self.sig_dir != 0:
             direction = None
             sl = self.sig_sl
-            if self.sig_dir == 1 and h > self.sig_lvl:
+            if self.sig_dir == 1 and c > self.sig_lvl and c > o:
                 r = c - sl
                 if 5.0 <= r <= 200.0:
                     direction = "long"
-            elif self.sig_dir == -1 and l < self.sig_lvl:
+            elif self.sig_dir == -1 and c < self.sig_lvl and c < o:
                 r = sl - c
                 if 5.0 <= r <= 200.0:
                     direction = "short"
             self.sig_dir = 0
             if direction:
                 opt = "CE" if direction == "long" else "PE"
-                con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+                strike_ref = spot_ref if (spot_ref is not None and spot_ref > 0) else c
+                con = resolve_contract(contracts, ts.date(), strike_ref, opt, step=self.step, strike_offset=0, roll_0dte=True)
                 if con:
                     ltp, bid, ask = fetch_quote(token, con["instrument_key"])
                     sym = f"SENSEX {con['expiry']} {int(con['strike_price'])} {opt}"
@@ -1424,11 +1425,12 @@ def main():
                     for me in ml_bnf_engines:
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
             if sx_fut_key:
+                sx_spot_ref = sx_list[-1][4] if sx_list else None
                 sxf_list = fetch_5m_candles(token, sx_fut_key, days_back=2, include_vol=True)
                 for ts, o, h, l, c, v in sxf_list:
                     if ts.date() == today and ts not in seen_sxf:
                         seen_sxf.add(ts)
-                        sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts)
+                        sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts, spot_ref=sx_spot_ref)
 
             live_ts = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
             for ikey, eng_list in [(NIFTY_KEY, ml_nifty_engines), (SENSEX_KEY, ml_sensex_engines), (BANKNIFTY_KEY, ml_bnf_engines)]:
