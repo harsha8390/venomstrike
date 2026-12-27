@@ -24,6 +24,40 @@ LEDGER = os.path.join(ROOT, "paper_trades", "trades.csv")
 LOT_SIZE = 65
 _VRP_LINE = ""
 _VIX_15M_CHG: Optional[float] = None
+_OR45_LINES: dict[str, str] = {}
+
+
+def compute_or45_badge(bars: list[tuple], today: dt.date) -> str:
+    """Strictly causal 09:15-09:59 opening range / prior-5-day avg range (RV5)."""
+    try:
+        by_day: dict[dt.date, list[tuple]] = {}
+        for b in bars:
+            by_day.setdefault(b[0].date(), []).append(b)
+        prev_days = sorted(d for d in by_day if d < today)[-5:]
+        if len(prev_days) < 3 or today not in by_day:
+            return ""
+        or_bars = [b for b in by_day[today] if dt.time(9, 15) <= b[0].time() < dt.time(10, 0)]
+        if len(or_bars) < 9:  # 45m completed = 9 five-minute bars
+            return ""
+        rngs = []
+        for d in prev_days:
+            db = by_day[d]
+            op = float(db[0][1])
+            if op > 0:
+                rngs.append((max(float(x[2]) for x in db) - min(float(x[3]) for x in db)) / op * 100.0)
+        if not rngs:
+            return ""
+        rv5 = sum(rngs) / len(rngs)
+        t_open = float(or_bars[0][1])
+        if rv5 <= 0 or t_open <= 0:
+            return ""
+        or45_pct = (max(float(x[2]) for x in or_bars) - min(float(x[3]) for x in or_bars)) / t_open * 100.0
+        ratio = or45_pct / rv5
+        if ratio < 0.45:
+            return f"⚠️ NARROW OR45 ({ratio:.2f}x RV5): Sleeping chop day — real-opt PF 0.63 (NIFTY) / 0.83 (SENSEX)."
+        return f"🟢 WIDE OR45 ({ratio:.2f}x RV5): Active imbalance day — real-opt PF 1.13 (NIFTY) / 1.15 (SENSEX)."
+    except Exception:
+        return ""
 
 
 def compute_vix_15m_chg(token: str) -> Optional[float]:
@@ -399,6 +433,10 @@ def log_trade(row: dict) -> None:
                 setup_lines.append(f"🔥 VIX DIVERGENCE (15m {_VIX_15M_CHG:+.2f}%): Uncrowded fuel — 2yr PF 1.76 (NIFTY) / 1.96 (SENSEX).")
             else:
                 setup_lines.append(f"🟡 VIX CROWDED (15m {_VIX_15M_CHG:+.2f}%): Chasing move — 2yr PF 1.12 (NIFTY) / 1.25 (SENSEX).")
+        for pfx in ("nifty", "sensex", "banknifty", "finnifty"):
+            if strat.startswith(pfx) and _OR45_LINES.get(pfx):
+                setup_lines.append(_OR45_LINES[pfx])
+                break
         if setup_lines:
             lines.extend(["", "🧠 Setup Check:\n" + "\n".join(setup_lines)])
     else:
@@ -1448,6 +1486,14 @@ def main():
                     if ts.date() == today and ts not in seen_sxf:
                         seen_sxf.add(ts)
                         sx_fut_eng.step_5m(ts, o, h, l, c, v, live=True, token=token, contracts=sx_contracts, spot_ref=sx_spot_ref)
+            if "nifty" not in _OR45_LINES and dt.datetime.now().time() >= dt.time(10, 0):
+                b = compute_or45_badge(fetch_5m_candles(token, NIFTY_KEY, days_back=12), today)
+                if b:
+                    _OR45_LINES["nifty"] = b
+            if "sensex" not in _OR45_LINES and dt.datetime.now().time() >= dt.time(10, 0):
+                b = compute_or45_badge(fetch_5m_candles(token, SENSEX_KEY, days_back=12), today)
+                if b:
+                    _OR45_LINES["sensex"] = b
 
             live_ts = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
             for ikey, eng_list in [(NIFTY_KEY, ml_nifty_engines), (SENSEX_KEY, ml_sensex_engines), (BANKNIFTY_KEY, ml_bnf_engines)]:
