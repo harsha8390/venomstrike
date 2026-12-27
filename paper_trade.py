@@ -266,8 +266,8 @@ STRATEGY_EDGE = {
     "sensex_fut_5m_ema_vwap": "📊 Edge (2yr): Midday 11:30-14:00 | WR 48.3% | PF 1.30 — 2R target.",
     "nifty_5m_iv_low_break_pe": "⚠️ 5yr Real-Opt (22-26, Q25): N=179 | WR 36.9% | Opt PF 1.03 (23:0.50 / 24:0.65) — low-sample paper-watch only.",
     "sensex_5m_iv_low_break_pe": "⚠️ Real-Opt (25-26, Q25): N=56 | WR 46.4% | Opt PF 1.35 (low sample) — paper-watch only.",
-    "nifty_5m_noise_area": "📊 5yr Real-Opt (22-26, 1-lot): N=675 | WR 35.0% | PF 1.08 (+₹53k, 4/5 yrs green; 0DTE 40% reach 2x!) — STEP_LOCK.",
-    "sensex_5m_noise_area": "📊 Real-Opt (25-26, 1-lot): N=219 | WR 37.9% | PF 1.25 (+₹58k, both yrs green; 5yr spot PF 1.40) — STEP_LOCK.",
+    "nifty_5m_noise_area": "📊 5yr Real-Opt (22-26, 1-lot ITM-1): N=675 | WR 35.9% | PF 1.09 (+₹71k; 5-lot DEV 1.01/TEST 1.32) — STEP_LOCK.",
+    "sensex_5m_noise_area": "📊 Real-Opt (25-26, 1-lot ITM-1): N=219 | WR 37.9% | PF 1.27 (+₹67k; 5-lot PF 1.30) — STEP_LOCK.",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
@@ -1144,7 +1144,7 @@ class MarketLabEngine:
             return
 
         opt = "CE" if direction == "long" else "PE"
-        con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+        con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if con:
             ltp, bid, ask = fetch_quote(token, con["instrument_key"])
             sym_pfx = self.tag.split("_")[0].upper()
@@ -1396,7 +1396,7 @@ class NoiseAreaStepEngine:
 
     - Causal 14-day avg |close[bm]/open[09:15] - 1| at each exact 5m clock time.
     - Upper = max(open, prev_close) * (1 + sigma), Lower = min(open, prev_close) * (1 - sigma).
-    - First 5m close outside (09:30-14:00 IST, max 1 trade/day) buys 1 lot ATM CE/PE (roll_0dte=True).
+    - First 5m close outside (09:30-14:00 IST, max 1 trade/day) buys 1 lot ITM-1 CE/PE (roll_0dte=True).
     - Risk unit R = 0.25% of spot entry; STEP_LOCK: BE@1R, +1R@2R, +2R@3R, EOD 15:15 IST.
     """
 
@@ -1517,7 +1517,7 @@ class NoiseAreaStepEngine:
         sl = c - r if d == "long" else c + r
         tp1 = c + r if d == "long" else c - r
         tp2 = c + 2.0 * r if d == "long" else c - 2.0 * r
-        con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+        con = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if not con:
             return
         ltp, bid, ask = fetch_quote(token, con["instrument_key"])
