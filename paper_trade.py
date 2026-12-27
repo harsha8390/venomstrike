@@ -264,6 +264,8 @@ STRATEGY_EDGE = {
     "banknifty_30m_nr7_orb": "📊 Edge (2yr): 68.5% hit +0.5R | WR 50.0% | PF 1.37 — lock BE @ +0.6R.",
     "nifty_15m_nr7_orb": "📊 Edge (2yr): 67.7% hit +0.5R | WR 49.2% | PF 1.27 — lock BE @ +0.6R.",
     "sensex_fut_5m_ema_vwap": "📊 Edge (2yr): Midday 11:30-14:00 | WR 48.3% | PF 1.30 — 2R target.",
+    "nifty_5m_iv_low_break_pe": "📊 Real-Opt (25-26, Q25): N=71 | WR 40.8% | Opt PF 1.27 (25:1.10 / 26:1.57) — 2.0R target.",
+    "sensex_5m_iv_low_break_pe": "📊 Real-Opt (25-26, Q25): N=56 | WR 46.4% | Opt PF 1.35 (25:1.49 / 26:1.04) — 2.0R target.",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
@@ -304,6 +306,7 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "nifty_1h_cpr_trail",
         "nifty_15m_nr7_orb",
         "sensex_15m_or_low_sweep",
+        "iv_low_break_pe",
         "bos_trail",
         "ifvg",
         "1015",
@@ -322,6 +325,8 @@ def _strategy_style(strat: str) -> str:
         return "⚡ QUICK SCALP (0.8R fixed target)"
     if "1015" in strat:
         return "⚖️ 50/50 SPLIT (Partial @ T1 + 1.5x ATR15 trail)"
+    if "iv_low_break_pe" in strat:
+        return "⚡ 2.0R TARGET (Low-IV Q25 OR45 Breakdown PE, 2025-26 Opt PF 1.27-1.35)"
     if "order_block" in strat:
         return "⏳ EOD SWING HOLD (Exit @ 15:15 IST)"
     if "ema_vwap" in strat:
@@ -1284,6 +1289,116 @@ class SensexFutEmaVwapEngine:
                 self.sig_dir, self.sig_lvl, self.sig_sl, self.cross_dir = -1, l, sl, 0
 
 
+class IvLowBreakPeEngine:
+    """5m Low-IV (rolling 20d India VIX <= Q25) + OR45-low red breakdown PE buyer (2.0R target, 1 lot)."""
+    def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str):
+        self.tag = tag
+        self.step = step
+        self.lot_size = lot_size
+        self.sym_prefix = sym_prefix
+        self.or45_l: Optional[float] = None
+        self.highs: list[float] = []
+        self.prev_c: Optional[float] = None
+        self.traded_today = False
+        self.pos: Optional[dict] = None
+
+    def new_day(self):
+        self.or45_l = None
+        self.highs = []
+        self.prev_c = None
+        self.traded_today = False
+        self.pos = None
+
+    def check_live_spot(self, spot: float, ts: dt.datetime, token: str) -> None:
+        if self.pos is None or spot <= 0:
+            return
+        p = self.pos
+        hit_sl = spot >= p["sl"]
+        hit_tp = spot <= p["tp"]
+        if not (hit_sl or hit_tp):
+            return
+        reason = "target" if hit_tp else "sl"
+        ltp, bid, ask = fetch_quote(token, p["key"])
+        pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
+        pnl_real = (bid - p["entry_ask"]) * self.lot_size
+        print(f"[PAPER EXIT LIVE] {ts} {self.tag} {p['symbol']} ({reason}) | Spot={spot:.1f} | PnL_Real=Rs{pnl_real:.0f}")
+        log_trade({"strategy": self.tag, "side": "PE", "symbol": p["symbol"],
+                   "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                   "spot": spot, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                   "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+        self.pos = None
+
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool,
+                token: str, contracts: list[dict], vix_now: Optional[float], vix_q25: Optional[float]):
+        self.highs.append(h)
+        if dt.time(9, 15) <= ts.time() < dt.time(10, 0):
+            self.or45_l = l if self.or45_l is None else min(self.or45_l, l)
+            self.prev_c = c
+            return
+
+        if live and self.pos is not None:
+            p = self.pos
+            hit_sl = h >= p["sl"]
+            hit_tp = l <= p["tp"]
+            hit_eod = ts.time() >= dt.time(15, 15)
+            if hit_sl or hit_tp or hit_eod:
+                reason = "eod" if hit_eod else ("target" if hit_tp else "sl")
+                ltp, bid, ask = fetch_quote(token, p["key"])
+                pnl_ltp = (ltp - p["entry_ltp"]) * self.lot_size
+                pnl_real = (bid - p["entry_ask"]) * self.lot_size
+                log_trade({"strategy": self.tag, "side": "PE", "symbol": p["symbol"],
+                           "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                           "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": bid,
+                           "reason": reason, "pnl_ltp": round(pnl_ltp, 2), "pnl_realistic": round(pnl_real, 2)})
+                self.pos = None
+                self.prev_c = c
+                return
+
+        prev_c = self.prev_c
+        self.prev_c = c
+        if (not live or self.traded_today or self.pos is not None or self.or45_l is None
+                or prev_c is None or vix_now is None or vix_q25 is None):
+            return
+        if not (dt.time(10, 0) <= ts.time() <= dt.time(14, 0)):
+            return
+        if vix_now > vix_q25:
+            return
+        if not (c < self.or45_l and prev_c >= self.or45_l and c < o):
+            return
+        sl = max(self.highs[-4:])
+        r = sl - c
+        if r <= 0:
+            return
+        con = resolve_contract(contracts, ts.date(), c, "PE", step=self.step, strike_offset=0, roll_0dte=True)
+        if not con:
+            return
+        ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+        sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} PE"
+        tp = c - 2.0 * r
+        self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": "PE", "dir": "short",
+                    "ent": c, "sl": sl, "tp": tp, "entry_ltp": ltp, "entry_ask": ask}
+        self.traded_today = True
+        print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | SL={sl:.1f} TP={tp:.1f} (VIX={vix_now:.2f}<=Q25={vix_q25:.2f})")
+        log_trade({"strategy": self.tag, "side": "PE", "symbol": sym,
+                   "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                   "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
+                   "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": f"{tp:.1f} (2R)",
+                   "wick_note": _wick_check_note(o, h, l, c, False)})
+
+
+def compute_vix_q25(token: str) -> tuple[Optional[float], Optional[float]]:
+    """Return (latest_vix_close, causal_rolling_20d_q25) from completed 5m India VIX bars."""
+    try:
+        vbars = fetch_5m_candles(token, "NSE_INDEX|India VIX", days_back=30)
+        if len(vbars) < 200:
+            return (vbars[-1][4], None) if vbars else (None, None)
+        vals = sorted(float(b[4]) for b in vbars[-1201:-1])
+        q25 = vals[int(0.25 * (len(vals) - 1))]
+        return float(vbars[-1][4]), q25
+    except Exception:
+        return None, None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-warmup", action="store_true", help="Verify Upstox 5m warmup + contract + quote lookup and exit")
@@ -1353,6 +1468,8 @@ def main():
         MarketLabEngine("banknifty_30m_double_bottom", "double_bottom", tf_min=30, exit_mode="trail", step=100, lot_size=30),
     ]
     sx_fut_eng = SensexFutEmaVwapEngine("sensex_fut_5m_ema_vwap", step=100, lot_size=20)
+    iv_nifty_eng = IvLowBreakPeEngine("nifty_5m_iv_low_break_pe", step=50, lot_size=65, sym_prefix="NIFTY")
+    iv_sensex_eng = IvLowBreakPeEngine("sensex_5m_iv_low_break_pe", step=100, lot_size=20, sym_prefix="SENSEX")
     today = dt.date.today()
 
     def _warmup(engine, c_list, c_cons):
@@ -1454,6 +1571,7 @@ def main():
         try:
             global _VIX_15M_CHG
             _VIX_15M_CHG = compute_vix_15m_chg(token)
+            vix_now, vix_q25 = compute_vix_q25(token)
             nf_list = fetch_5m_candles(token, NIFTY_KEY, days_back=2)
             for ts, o, h, l, c in nf_list:
                 if ts.date() == today and ts not in seen_ts:
@@ -1461,6 +1579,7 @@ def main():
                     eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     for me in ml_nifty_engines:
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                    iv_nifty_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts, vix_now=vix_now, vix_q25=vix_q25)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
@@ -1468,6 +1587,7 @@ def main():
                     sx_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     for me in ml_sensex_engines:
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+                    iv_sensex_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts, vix_now=vix_now, vix_q25=vix_q25)
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
@@ -1496,7 +1616,7 @@ def main():
                     _OR45_LINES["sensex"] = b
 
             live_ts = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
-            for ikey, eng_list in [(NIFTY_KEY, ml_nifty_engines), (SENSEX_KEY, ml_sensex_engines), (BANKNIFTY_KEY, ml_bnf_engines)]:
+            for ikey, eng_list in [(NIFTY_KEY, ml_nifty_engines + [iv_nifty_eng]), (SENSEX_KEY, ml_sensex_engines + [iv_sensex_eng]), (BANKNIFTY_KEY, ml_bnf_engines)]:
                 if any(me.pos is not None for me in eng_list):
                     spot_px, _, _ = fetch_quote(token, ikey)
                     if spot_px > 0:

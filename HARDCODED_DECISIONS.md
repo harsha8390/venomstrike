@@ -58,3 +58,8 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
     - `NIFTY`: `NARROW (<0.45x)` `n=220, Opt WR 32.7%, PF 0.63 (25:0.77 / 26:0.40), -₹89,368` vs `WIDE (>=0.45x)` `n=504, Opt WR 42.9%, PF 1.13 (25:0.91 / 26:1.77), +₹76,876`.
     - `SENSEX`: `NARROW (<0.45x)` `n=221, Opt WR 43.9%, PF 0.83 (25:0.69 / 26:1.23), -₹33,608` vs `WIDE (>=0.45x)` `n=562, Opt WR 47.5%, PF 1.15 (25:1.10 / 26:1.28), +₹86,891`.
   - Won on `10/12` strategies individually; peak real option `MFE >= +30%` nearly doubled on `SENSEX` (`33.5%` vs `18.1%`).
+- **`nifty_5m_iv_low_break_pe` & `sensex_5m_iv_low_break_pe` (`paper_trade.py`, `[P1 HIGH]`)**
+  - Rules: causal rolling 20d `India VIX <= Q25`, `10:00–14:00 IST`, closed red 5m bar breaks below `OR45` low (`09:15–09:59`), SL = 4-bar high, TP = `2.0R`, 1 lot, `roll_0dte=True`.
+  - *Real 1m option premiums (`2025–2026`, `roll_0dte=True`, monotonic plateau `Q20 > Q25 > Q30 > Q35 > Q50 > ALL`):*
+    - Base `Q25 | 2.0R`: `NIFTY` `n=71, WR 40.8%, PF 1.27 (25:1.10/26:1.57), +₹16,848 (DD ₹10.5k)`; `SENSEX` `n=56, WR 46.4%, PF 1.35 (25:1.49/26:1.04), +₹16,795 (DD ₹8.7k)` — vs `ALL` without IV filter: **`-₹108,181` combined (`PF 0.71 / 0.82`)**.
+    - Best copy variants (kept for prospective comparison): **`PE Q25 + WIDE OR45 | 2.0R`** (`NIFTY`: `n=48, WR 50.0%, PF 2.04, +₹37,193, DD ₹6.1k`; `SENSEX`: `n=42, WR 50.0%, PF 1.52, +₹16,156, DD ₹5.1k`) and **`SCALP PE Q25 | 1.2R`** (`NIFTY`: `n=71, WR 50.7%, PF 1.18, +₹9,666`; `SENSEX`: `n=56, WR 58.9%, PF 1.57, +₹20,943`).
