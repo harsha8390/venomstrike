@@ -251,14 +251,31 @@ STRATEGY_EDGE = {
 
 
 def _strategy_priority(strat: str) -> tuple[str, str]:
-    p1 = (
-        "nr7_orb", "pivot_r1", "or_low_sweep", "bb_squeeze",
-        "order_block", "cpr_trail", "bos_trail",
-        "ifvg", "1015",
+    # Alert-label priority only (no strategy logic changed).
+    # Real 1m option PnL (2025-2026, roll_0dte=True) moved 4 net losers to P3.
+    p3 = (
+        "banknifty_30m_open_drive",
+        "banknifty_30m_double_bottom",
+        "nifty_5m_pdh_break",
+        "nifty_5m_pivot_r1",
+        "nifty_15m_bb_squeeze",
+        "nifty_15m_or_low_sweep",
+        "sensex_15m_marubozu_hod",
     )
-    p3 = ("banknifty_30m_open_drive", "banknifty_30m_double_bottom")
+    p1 = (
+        "sensex_15m_order_block",
+        "sensex_15m_bb_squeeze_08r",
+        "sensex_15m_orb_2bar",
+        "sensex_5m_pdh_break_08r",
+        "nifty_1h_cpr_trail",
+        "nifty_15m_nr7_orb",
+        "sensex_15m_or_low_sweep",
+        "bos_trail",
+        "ifvg",
+        "1015",
+    )
     if any(k in strat for k in p3):
-        return "[P3 LOW]", "⚠️ PRIORITY 3 (WEAK 2YR EDGE — Paper / Skip)"
+        return "[P3 LOW]", "⚠️ PRIORITY 3 (WEAK REAL-OPT EDGE — Paper / Skip)"
     if any(k in strat for k in p1):
         return "[P1 HIGH]", "🔥 PRIORITY 1 (HIGH CONVICTION — Take)"
     return "[P2 MED]", "⚡ PRIORITY 2 (MEDIUM — Take Selectively)"
