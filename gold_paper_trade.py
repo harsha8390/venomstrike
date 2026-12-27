@@ -568,6 +568,8 @@ def _build_conviction_notes(
         notes.append("🔥 ABSORPTION SWEEP: 15m 20-bar liquidity sweep + >=1.5x vol (115d PF 1.40, 2R target).")
     elif tag == "PDH_SWEEP15":
         notes.append("🔥 SILVER PDH/PDL SWEEP: 15m PDH/PDL liquidity sweep + >=1.5x vol (7m PF 1.65, WR 49.1%, 2R target).")
+    elif tag == "NOISE1H":
+        notes.append("🔥 NOISE AREA 1H (STEP_LOCK): Zarattini 14d band | BE@1R, +1R@2R, +2R@3R | 2yr PF: Gold 1.20 / Silver 1.26 / Crude 1.18.")
     elif tf_label == "15m":
         if bar_ts.hour >= 18:
             notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
@@ -606,6 +608,74 @@ def _build_conviction_notes(
         else:
             notes.append("⚠️ SILVERM DIVERGING: Opposite to SILVERM intraday direction (6.5m PF 0.74, net loser).")
     return "\n".join(notes)
+
+
+def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | None, float, tuple | None]:
+    """Zarattini (2024) PAPER_MAXMIN 14d Noise Area 1H breakout with STEP_LOCK (MCX 09:00-23:00 IST)."""
+    from collections import defaultdict
+    by_day: dict[dt.date, list[tuple]] = defaultdict(list)
+    for b in bars_1h:
+        if 9 <= b[0].hour <= 23:
+            by_day[b[0].date()].append(b)
+    days = sorted(d for d in by_day if len(by_day[d]) >= 8)
+    if len(days) < 15:
+        return [], None, 0.0, None
+    abs_ret: dict[dt.date, dict[int, float]] = {}
+    for d in days:
+        db = by_day[d]
+        o0 = db[0][1]
+        abs_ret[d] = {b[0].hour: abs(b[4] / o0 - 1.0) for b in db if o0 > 0}
+    last_d = days[-1]
+    prev_ds = days[-15:-1]
+    prev_c = by_day[prev_ds[-1]][-1][4]
+    db = by_day[last_d]
+    o0 = db[0][1]
+    up_b, dn_b = max(o0, prev_c), min(o0, prev_c)
+    avg_rng = sum((max(x[2] for x in by_day[pd]) - min(x[3] for x in by_day[pd])) / by_day[pd][0][1] for pd in prev_ds) / len(prev_ds)
+    pos = None
+    ev = None
+    for ts, o, h, l, c in db:
+        ev = None
+        hr = ts.hour
+        if pos is not None:
+            if (pos["dir"] == 1 and l <= pos["sl"]) or (pos["dir"] == -1 and h >= pos["sl"]):
+                pnl = (pos["sl"] - pos["entry"]) * pos["dir"]
+                ev = ("EXIT", pos, pos["sl"], pnl, "step_sl" if pos["peak_r"] >= 1.0 else "sl")
+                pos = None
+                continue
+            fav = ((h - pos["entry"]) if pos["dir"] == 1 else (pos["entry"] - l)) / pos["r"]
+            if fav > pos["peak_r"]:
+                pos["peak_r"] = fav
+            pk = pos["peak_r"]
+            if pk >= 3.0:
+                lock = pos["entry"] + pos["dir"] * 2.0 * pos["r"]
+            elif pk >= 2.0:
+                lock = pos["entry"] + pos["dir"] * 1.0 * pos["r"]
+            elif pk >= 1.0:
+                lock = pos["entry"]
+            else:
+                lock = pos["sl"]
+            pos["sl"] = max(pos["sl"], lock) if pos["dir"] == 1 else min(pos["sl"], lock)
+            if hr >= 23:
+                pnl = (c - pos["entry"]) * pos["dir"]
+                ev = ("EXIT", pos, c, pnl, "eod")
+                pos = None
+            continue
+        if hr < 10 or hr > 20:
+            continue
+        vals = [abs_ret[pd].get(hr) for pd in prev_ds if hr in abs_ret[pd]]
+        if len(vals) < 8:
+            continue
+        sig = sum(vals) / len(vals)
+        d = 1 if c > up_b * (1.0 + sig) else (-1 if c < dn_b * (1.0 - sig) else 0)
+        if d == 0:
+            continue
+        r = c * max(0.0025, avg_rng * 0.30)
+        sl = c - d * r
+        pos = {"ts": ts, "dir": d, "entry": c, "sl": sl, "r": r, "peak_r": 0.0, "tp": c + d * 2.0 * r}
+        ev = ("ENTRY", pos, c, 0.0, "noise1h")
+        break
+    return [], pos, 0.0, ev
 
 
 def _dispatch_alerts(
@@ -784,6 +854,12 @@ def eval_once(
         print(f"[{tag}] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
         if ev is not None:
             events_1h.append((tag, ev))
+
+    _, pos_na, _, ev_na = run_noise_area_1h_replay(bars_1h)
+    positions["NOISE1H"] = pos_na
+    print(f"[{asset_tag}][NOISE1H] 1H {last_1h_ts} | Open: {pos_na} | Event: {ev_na}")
+    if ev_na is not None:
+        events_1h.append(("NOISE1H", ev_na))
 
     if asset_tag == "GOLD":
         for tag, mode in [("PDH15", "pdh"), ("PIV15", "pivot")]:
