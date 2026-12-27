@@ -1406,8 +1406,12 @@ class NoiseAreaStepEngine:
         self.lot_size = lot_size
         self.sym_prefix = sym_prefix
         self.hist_abs: list[dict[int, float]] = []  # last 14 completed days
+        self.hist_rng_pct: list[float] = []  # last 5 completed days (H-L)/O %
         self.cur_day_abs: dict[int, float] = {}
+        self.cur_bars: list[tuple[float, float, float, float]] = []  # (o, h, l, c)
         self.cur_open: Optional[float] = None
+        self.cur_h: Optional[float] = None
+        self.cur_l: Optional[float] = None
         self.prev_close: Optional[float] = None
         self.cur_last_c: Optional[float] = None
         self.traded_today = False
@@ -1418,12 +1422,51 @@ class NoiseAreaStepEngine:
             self.hist_abs.append(self.cur_day_abs)
             if len(self.hist_abs) > 14:
                 self.hist_abs = self.hist_abs[-14:]
+            if self.cur_open and self.cur_open > 0 and self.cur_h is not None and self.cur_l is not None:
+                self.hist_rng_pct.append((self.cur_h - self.cur_l) / self.cur_open * 100.0)
+                if len(self.hist_rng_pct) > 5:
+                    self.hist_rng_pct = self.hist_rng_pct[-5:]
             self.prev_close = self.cur_last_c
         self.cur_day_abs = {}
+        self.cur_bars = []
         self.cur_open = None
+        self.cur_h = None
+        self.cur_l = None
         self.cur_last_c = None
         self.traded_today = False
         self.pos = None
+
+    def _core4_prob(self, c: float, d: str) -> Optional[float]:
+        """Frozen CORE-4 LogReg P(win) fit strictly on 2022-2024 DEV (rv5, gk_vol, move_so_far, gap_aligned).
+        Flag-only informational score; does NOT change lot size or order execution.
+        """
+        import math
+        if len(self.hist_rng_pct) < 5 or not self.cur_open or not self.prev_close or len(self.cur_bars) < 2:
+            return None
+        rv5 = sum(self.hist_rng_pct) / len(self.hist_rng_pct)
+        recent = self.cur_bars[-6:]
+        gk_vals = []
+        for bo, bh, bl, bc in recent:
+            if bo > 0 and bh > 0 and bl > 0 and bc > 0:
+                hl, co = math.log(bh / bl), math.log(bc / bo)
+                gk_vals.append(max(0.0, 0.5 * hl * hl - (2.0 * math.log(2.0) - 1.0) * co * co))
+        gk = math.sqrt(sum(gk_vals) / len(gk_vals)) * 100.0 if gk_vals else 0.0
+        msf = abs(c - self.cur_open) / self.cur_open * 100.0
+        gp = (self.cur_open - self.prev_close) / self.prev_close * 100.0
+        gap_al = gp if d == "long" else -gp
+        if self.sym_prefix == "SENSEX":
+            mean = (1.020815, 0.098377, 0.4465, 0.158051)
+            std = (0.360927, 0.060696, 0.253311, 0.460153)
+            coef = (-0.255394, -0.253101, 0.211532, 0.116853)
+            b = -0.678161
+        else:
+            mean = (1.022146, 0.098325, 0.424, 0.158319)
+            std = (0.37162, 0.059068, 0.241299, 0.460854)
+            coef = (-0.344709, -0.126688, 0.05198, 0.027698)
+            b = -0.750969
+        z = b + sum(cf * ((xv - mv) / sv) for xv, mv, sv, cf in zip((rv5, gk, msf, gap_al), mean, std, coef))
+        z = max(-20.0, min(20.0, z))
+        return 1.0 / (1.0 + math.exp(-z))
 
     def _sigma(self, bm: int) -> Optional[float]:
         if len(self.hist_abs) < 10:
@@ -1473,6 +1516,11 @@ class NoiseAreaStepEngine:
         bm = (ts.hour * 60 + ts.minute) // 5 * 5
         if self.cur_open is None:
             self.cur_open = o
+        self.cur_h = h if self.cur_h is None else max(self.cur_h, h)
+        self.cur_l = l if self.cur_l is None else min(self.cur_l, l)
+        self.cur_bars.append((o, h, l, c))
+        if len(self.cur_bars) > 10:
+            self.cur_bars = self.cur_bars[-10:]
         self.cur_last_c = c
         if self.cur_open > 0:
             self.cur_day_abs[bm] = abs(c / self.cur_open - 1.0)
@@ -1525,13 +1573,19 @@ class NoiseAreaStepEngine:
         self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": d,
                     "ent": c, "sl": sl, "r": r, "peak_r": 0.0, "entry_ltp": ltp, "entry_ask": ask}
         self.traded_today = True
-        print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | SL={sl:.1f} R={r:.1f} (sigma={sig*100:.2f}%)")
+        ml_p = self._core4_prob(c, d)
+        ml_note = ""
+        if ml_p is not None:
+            pct = ml_p * 100.0
+            band = "SKIP?" if pct < 28 else ("1x" if pct < 33 else ("2x" if pct < 38 else ("3x" if pct < 43 else "4x")))
+            ml_note = f" | 🤖 ML Prob: {pct:.1f}% (info: {band}; trade 1 lot)"
+        print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | SL={sl:.1f} R={r:.1f} (sigma={sig*100:.2f}%){ml_note}")
         log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                    "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                    "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
                    "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}",
                    "spot_tp1": f"{tp1:.1f} (BE@1R) | {tp2:.1f} (+1R@2R)",
-                   "wick_note": _wick_check_note(o, h, l, c, d == "long")})
+                   "wick_note": f"{_wick_check_note(o, h, l, c, d == 'long')}{ml_note}"})
 
 
 def compute_vix_q25(token: str) -> tuple[Optional[float], Optional[float]]:
