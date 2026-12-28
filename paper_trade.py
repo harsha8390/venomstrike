@@ -307,8 +307,8 @@ STRATEGY_EDGE = {
     "sensex_5m_iv_low_break_pe": "⚠️ Real-Opt (25-26, Q25): N=56 | WR 46.4% | Opt PF 1.35 (low sample) — paper-watch only.",
     "nifty_5m_noise_area": "📊 5yr Real-Opt (22-26, 1-lot ITM-1, R=0.20%): N=675 | WR 35.4% | PF 1.12 (+₹77k, 22-24:1.06/25-26:1.22, DD ₹59k) — STEP_LOCK.",
     "sensex_5m_noise_area": "📊 Real-Opt (25-26, 1-lot ITM-1, R=0.25%): N=219 | WR 36.5% | PF 1.33 (+₹83k, DD ₹33k) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
-    "nifty_5m_noise_area_g3": "📊 5yr Real-Opt (22-26, 3m G1+G2+G3, ITM-1): N=375 | WR 38.1% | PF 1.46 (+₹1.53L, DD ₹29k, 5/5 yrs green!) — STEP_LOCK.",
-    "sensex_5m_noise_area_g3": "📊 Real-Opt (25-26, 3m G1+G2+G3, ITM-1): N=142 | WR 43.7% | PF 1.70 (+₹96k, DD ₹15k) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
+    "nifty_5m_noise_area_g3": "📊 5yr Real-Opt (22-26, 5m G1+G2+G3, ITM-1): N=362 | WR 39.8% | PF 1.42 (+₹1.42L, DD ₹43k) — STEP_LOCK (3/3 idx proven).",
+    "sensex_5m_noise_area_g3": "📊 Real-Opt (25-26, 5m G1+G2+G3, ITM-1): N=140 | WR 43.6% | PF 1.73 (+₹1.02L, DD ₹17k) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
@@ -1801,8 +1801,6 @@ def main():
 
     seen_ts = {ts for ts, *_ in candles if ts.date() == today}
     seen_sx = {ts for ts, *_ in sx_candles if ts.date() == today}
-    seen_nf3: set[dt.datetime] = set()
-    seen_sx3: set[dt.datetime] = set()
     seen_fn = {ts for ts, *_ in fn_candles if ts.date() == today}
     seen_bnf = {ts for ts, *_ in bnf_candles if ts.date() == today}
     seen_sxf = {ts for ts, *_ in sx_fut_candles if ts.date() == today}
@@ -1812,19 +1810,14 @@ def main():
             for me in ml_nifty_engines:
                 me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
             na_nifty_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
+            na_nifty_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
     for ts, o, h, l, c in sx_candles:
         if ts.date() == today:
             sx_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
             for me in ml_sensex_engines:
                 me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
             na_sensex_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
-    # Seed 3m G3 engines silently from today's completed 3m bars
-    for ts, o, h, l, c in fetch_3m_today(token, NIFTY_KEY):
-        seen_nf3.add(ts)
-        na_nifty_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
-    for ts, o, h, l, c in fetch_3m_today(token, SENSEX_KEY):
-        seen_sx3.add(ts)
-        na_sensex_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
+            na_sensex_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
     for ts, o, h, l, c in fn_candles:
         if ts.date() == today:
             fn_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=fn_contracts)
@@ -1861,23 +1854,11 @@ def main():
                 f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
             )
             break
-        s3 = (3 - (now.minute % 3)) * 60 - now.second + 6
         s5 = (5 - (now.minute % 5)) * 60 - now.second + 6
-        if s3 <= 0:
-            s3 += 180
         if s5 <= 0:
             s5 += 300
-        time_mod.sleep(min(s3, s5))
+        time_mod.sleep(s5)
         try:
-            # 3m G3 engines (exact 3m bar closes from 1m intraday endpoint)
-            for ts, o, h, l, c in fetch_3m_today(token, NIFTY_KEY):
-                if ts.date() == today and ts not in seen_nf3:
-                    seen_nf3.add(ts)
-                    na_nifty_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
-            for ts, o, h, l, c in fetch_3m_today(token, SENSEX_KEY):
-                if ts.date() == today and ts not in seen_sx3:
-                    seen_sx3.add(ts)
-                    na_sensex_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             global _VIX_15M_CHG
             _VIX_15M_CHG = compute_vix_15m_chg(token)
             vix_now, vix_q25 = compute_vix_q25(token)
@@ -1890,6 +1871,7 @@ def main():
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     iv_nifty_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts, vix_now=vix_now, vix_q25=vix_q25)
                     na_nifty_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                    na_nifty_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
@@ -1899,6 +1881,7 @@ def main():
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     iv_sensex_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts, vix_now=vix_now, vix_q25=vix_q25)
                     na_sensex_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+                    na_sensex_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
