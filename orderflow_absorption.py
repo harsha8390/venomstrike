@@ -240,7 +240,11 @@ async def _run_ws_loop(token: str, key_to_tracker: dict[str, OrderflowTracker], 
         try:
             req = urllib.request.Request(
                 "https://api.upstox.com/v3/feed/market-data-feed/authorize",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                    "User-Agent": "Mozilla/5.0",
+                },
             )
             with urllib.request.urlopen(req, timeout=15) as r:
                 uri = json.loads(r.read().decode())["data"]["authorizedRedirectUri"]
