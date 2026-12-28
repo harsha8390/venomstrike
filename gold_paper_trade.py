@@ -216,7 +216,10 @@ STRATEGIES = [("DON10", 10), ("DON20", 20)]
 
 
 def run_donchian_replay(
-    bars: list[tuple[dt.datetime, float, float, float, float]], don_period: int
+    bars: list[tuple[dt.datetime, float, float, float, float]],
+    don_period: int,
+    sl_mult: float = 1.5,
+    skip_us: bool = False,
 ) -> tuple[dt.datetime, dict | None, float, tuple | None]:
     ema50 = atr1h = prev_c = None
     highs, lows = [], []
@@ -259,12 +262,14 @@ def run_donchian_replay(
                     latest_event = ("BE_LOCK", pos, c, r_val, "be_1r")
             continue
 
+        if skip_us and hk.hour >= 18:
+            continue
         if c > don_hi and c > ema50:
-            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - 1.5 * atr1h, "r": 1.5 * atr1h, "be_hit": False, "ext": h, "ts": hk}
+            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "ext": h, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakout")
         elif c < don_lo and c < ema50:
-            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + 1.5 * atr1h, "r": 1.5 * atr1h, "be_hit": False, "ext": l, "ts": hk}
+            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "ext": l, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakdown")
 
@@ -866,7 +871,10 @@ def eval_once(
     events_15m: list[tuple[str, tuple]] = []
 
     for tag, don_period in STRATEGIES:
-        _, pos, _, ev = run_donchian_replay(bars_1h, don_period)
+        # 2yr 1H diagnostic: No >=18:00 IST + 2.0x ATR1H SL boosted GOLD DON10 (PF 1.20->1.45, +64% ret, lower DD),
+        # GOLD DON20 (PF 1.23->1.38, -26% DD), and SILVER DON10 (2025: 0.88->1.00). Keep SILVER DON20 at 1.5x all-hrs (PF 1.35).
+        use_wide = (tag == "DON10") or (tag == "DON20" and asset_tag == "GOLD")
+        _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0 if use_wide else 1.5, skip_us=use_wide)
         positions[tag] = pos
         print(f"[{tag}] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
         if ev is not None:
