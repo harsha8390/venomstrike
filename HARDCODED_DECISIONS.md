@@ -52,8 +52,10 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - Downgraded to `[P3 LOW]`: `nifty_5m_pdh_break` (`Opt PF 0.91`, `-₹14.8k`), `nifty_5m_pivot_r1` (`0.93`, `-₹14.0k`), `nifty_15m_bb_squeeze` (`0.92`, `-₹4.4k`), `nifty_15m_or_low_sweep` (`0.90`, `-₹10.4k`), `sensex_15m_marubozu_hod` (`0.91`, `-₹6.5k`).
   - Kept `[P1 HIGH]`: `sensex_15m_order_block` (`1.25`, `+₹24.0k`), `sensex_15m_bb_squeeze_08r` (`1.15`, `60.6%` WR, green both yrs), `nifty_1h_cpr_trail` (`1.13`, `+₹29.9k`), `sensex_5m_pdh_break_08r` (`1.09`, `+₹10.7k`), `nifty_15m_nr7_orb` (`1.09`, `+₹2.2k`), `sensex_15m_orb_2bar` (`1.06`, `+₹18.1k`).
   - Zero strategy entry/exit logic was modified.
-- **`OR45 / RV5` Auction-State badge (`paper_trade.py`) — flag only, NOT a hard block**
+- **`OR45 / RV5` Auction-State & `OR45 Dir` badges (`paper_trade.py`) — flag only, NOT a hard block**
   - Computed once causally after `10:00 IST` (`09:15–09:59` 45m range ÷ prior-5-day avg `(H-L)/O` range `RV5`).
+  - `OR45 Dir` (`compute_or45_dir`): `'CE'` if `09:55` close >= `09:15` open else `'PE'`. Surfaced as `🧭 OR45 Dir: ALIGN (...)` or `⚠️ OR45 Dir: COUNTER (...)` in `Setup Check` (zero entry/exit logic change).
+  - *Spot strategy matrix (`2022–2026`, `test_strategy_combos.py`):* `G3` (`NIFTY PF 1.78 vs 0.94`, `SENSEX PF 1.77 vs 1.07`), `or_low_sweep` (`1.84 vs 1.02`, `1.93 vs 0.95`), `sensex orb_2bar` (`1.40 vs 0.93`), `sensex order_block` (`1.27 vs 0.91`), `sensex bb_squeeze_08r` (`1.42 vs 0.57`). Real-option verification across all `MarketLabEngine` strategies pending.
   - *Real 1m option premiums (`2025–2026`, `roll_0dte=True`, `1,507` trades):*
     - `NIFTY`: `NARROW (<0.45x)` `n=220, Opt WR 32.7%, PF 0.63 (25:0.77 / 26:0.40), -₹89,368` vs `WIDE (>=0.45x)` `n=504, Opt WR 42.9%, PF 1.13 (25:0.91 / 26:1.77), +₹76,876`.
     - `SENSEX`: `NARROW (<0.45x)` `n=221, Opt WR 43.9%, PF 0.83 (25:0.69 / 26:1.23), -₹33,608` vs `WIDE (>=0.45x)` `n=562, Opt WR 47.5%, PF 1.15 (25:1.10 / 26:1.28), +₹86,891`.
