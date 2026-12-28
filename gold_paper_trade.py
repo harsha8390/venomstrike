@@ -634,6 +634,7 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
     avg_rng = sum((max(x[2] for x in by_day[pd]) - min(x[3] for x in by_day[pd])) / by_day[pd][0][1] for pd in prev_ds) / len(prev_ds)
     pos = None
     ev = None
+    last_bar_ts = bars_1h[-1][0]
     for ts, o, h, l, c in db:
         ev = None
         hr = ts.hour
@@ -641,7 +642,8 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             ds = 1 if pos["dir"] == "long" else -1
             if (ds == 1 and l <= pos["sl"]) or (ds == -1 and h >= pos["sl"]):
                 pnl = (pos["sl"] - pos["ent"]) * ds
-                ev = ("EXIT", pos, pos["sl"], pnl, "step_sl" if pos["peak_r"] >= 1.0 else "sl")
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, pos["sl"], pnl, "step_sl" if pos["peak_r"] >= 1.0 else "sl")
                 pos = None
                 continue
             fav = ((h - pos["ent"]) if ds == 1 else (pos["ent"] - l)) / pos["r"]
@@ -659,7 +661,8 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             pos["sl"] = max(pos["sl"], lock) if ds == 1 else min(pos["sl"], lock)
             if hr >= 23:
                 pnl = (c - pos["ent"]) * ds
-                ev = ("EXIT", pos, c, pnl, "eod")
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, c, pnl, "eod")
                 pos = None
             continue
         if hr < 10 or hr > 20:
@@ -683,7 +686,8 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             "peak_r": 0.0,
             "tp": c + d * 2.0 * r,
         }
-        ev = ("ENTRY", pos, c, 0.0, "noise1h")
+        if ts == last_bar_ts:
+            ev = ("ENTRY", pos, c, 0.0, "noise1h")
         break
     return [], pos, 0.0, ev
 
@@ -943,7 +947,7 @@ def _check_live_mcx_sl(
     for tag, p in positions.items():
         if p is None:
             continue
-        is_l = p["dir"] == "long"
+        is_l = p["dir"] in ("long", 1)
         check_sl = p.get("hsl", p["sl"])
         hit_sl = (is_l and ltp <= check_sl) or (not is_l and ltp >= check_sl)
         hit_tp = p.get("tp") is not None and ((is_l and ltp >= p["tp"]) or (not is_l and ltp <= p["tp"]))
