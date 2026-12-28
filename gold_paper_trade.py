@@ -638,26 +638,27 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
         ev = None
         hr = ts.hour
         if pos is not None:
-            if (pos["dir"] == 1 and l <= pos["sl"]) or (pos["dir"] == -1 and h >= pos["sl"]):
-                pnl = (pos["sl"] - pos["entry"]) * pos["dir"]
+            ds = 1 if pos["dir"] == "long" else -1
+            if (ds == 1 and l <= pos["sl"]) or (ds == -1 and h >= pos["sl"]):
+                pnl = (pos["sl"] - pos["ent"]) * ds
                 ev = ("EXIT", pos, pos["sl"], pnl, "step_sl" if pos["peak_r"] >= 1.0 else "sl")
                 pos = None
                 continue
-            fav = ((h - pos["entry"]) if pos["dir"] == 1 else (pos["entry"] - l)) / pos["r"]
+            fav = ((h - pos["ent"]) if ds == 1 else (pos["ent"] - l)) / pos["r"]
             if fav > pos["peak_r"]:
                 pos["peak_r"] = fav
             pk = pos["peak_r"]
             if pk >= 3.0:
-                lock = pos["entry"] + pos["dir"] * 2.0 * pos["r"]
+                lock = pos["ent"] + ds * 2.0 * pos["r"]
             elif pk >= 2.0:
-                lock = pos["entry"] + pos["dir"] * 1.0 * pos["r"]
+                lock = pos["ent"] + ds * 1.0 * pos["r"]
             elif pk >= 1.0:
-                lock = pos["entry"]
+                lock = pos["ent"]
             else:
                 lock = pos["sl"]
-            pos["sl"] = max(pos["sl"], lock) if pos["dir"] == 1 else min(pos["sl"], lock)
+            pos["sl"] = max(pos["sl"], lock) if ds == 1 else min(pos["sl"], lock)
             if hr >= 23:
-                pnl = (c - pos["entry"]) * pos["dir"]
+                pnl = (c - pos["ent"]) * ds
                 ev = ("EXIT", pos, c, pnl, "eod")
                 pos = None
             continue
@@ -672,7 +673,16 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             continue
         r = c * max(0.0025, avg_rng * 0.30)
         sl = c - d * r
-        pos = {"ts": ts, "dir": d, "entry": c, "sl": sl, "r": r, "peak_r": 0.0, "tp": c + d * 2.0 * r}
+        pos = {
+            "ts": ts,
+            "dir": "long" if d == 1 else "short",
+            "opt": "CE" if d == 1 else "PE",
+            "ent": c,
+            "sl": sl,
+            "r": r,
+            "peak_r": 0.0,
+            "tp": c + d * 2.0 * r,
+        }
         ev = ("ENTRY", pos, c, 0.0, "noise1h")
         break
     return [], pos, 0.0, ev
@@ -728,6 +738,9 @@ def _dispatch_alerts(
             if act == "REENTRY":
                 style = "🔥 HIGH-VOL CONTINUATION RE-ENTRY (Aligned with open 1H trend)"
                 spot_tgt_txt = "2.5x ATR1H Trail"
+            elif act == "ENTRY" and tag == "NOISE1H":
+                style = "⚡ STEP_LOCK (BE@1R, +1R@2R, +2R@3R, EOD 23:00 IST)"
+                spot_tgt_txt = f"{p_info['ent'] + (1 if p_info['dir']=='long' else -1)*p_info['r']:.1f} (BE@1R) | {p_info['tp']:.1f} (+1R@2R)"
             elif tf_label == "1H":
                 style = "🚀 TREND RUNNER (Multi-day 2.5x ATR1H trail)"
                 spot_tgt_txt = "2.5x ATR1H Trail"
