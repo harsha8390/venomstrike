@@ -128,6 +128,26 @@ def api_get(url: str, token: str) -> dict:
         return json.load(r)
 
 
+def fetch_3m_today(token: str, instrument_key: str) -> list[tuple]:
+    """Fetch today's completed 3m candles (09:15-aligned) from Upstox 1m intraday endpoint."""
+    intra_url = f"https://api.upstox.com/v3/historical-candle/intraday/{urllib.parse.quote(instrument_key, safe='')}/minutes/1"
+    intra = api_get(intra_url, token).get("data", {}).get("candles", [])
+    now_ist = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    cur_3m_start = now_ist.replace(minute=(now_ist.minute // 3) * 3, second=0, microsecond=0)
+    buckets: dict[dt.datetime, list[tuple]] = {}
+    for row in intra:
+        ts = dt.datetime.fromisoformat(row[0])
+        bts = ts.replace(minute=(ts.minute // 3) * 3, second=0, microsecond=0)
+        if bts >= cur_3m_start:
+            continue
+        buckets.setdefault(bts, []).append((ts, float(row[1]), float(row[2]), float(row[3]), float(row[4])))
+    out = []
+    for bts in sorted(buckets):
+        grp = sorted(buckets[bts], key=lambda x: x[0])
+        out.append((bts, grp[0][1], max(x[2] for x in grp), min(x[3] for x in grp), grp[-1][4]))
+    return out
+
+
 def fetch_5m_candles(token: str, instrument_key: str = NIFTY_KEY, days_back: int = 25, include_vol: bool = False) -> list[tuple]:
     end = dt.date.today()
     start = end - dt.timedelta(days=days_back)
@@ -268,8 +288,8 @@ STRATEGY_EDGE = {
     "sensex_5m_iv_low_break_pe": "⚠️ Real-Opt (25-26, Q25): N=56 | WR 46.4% | Opt PF 1.35 (low sample) — paper-watch only.",
     "nifty_5m_noise_area": "📊 5yr Real-Opt (22-26, 1-lot ITM-1, R=0.20%): N=675 | WR 35.4% | PF 1.12 (+₹77k, 22-24:1.06/25-26:1.22, DD ₹59k) — STEP_LOCK.",
     "sensex_5m_noise_area": "📊 Real-Opt (25-26, 1-lot ITM-1, R=0.25%): N=219 | WR 36.5% | PF 1.33 (+₹83k, DD ₹33k) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
-    "nifty_5m_noise_area_g3": "📊 5yr Real-Opt (22-26, G1+G2+G3, ITM-1): N=362 | WR 39.8% | PF 1.42 (+₹1.42L, 22-24:1.19/25-26:1.77, DD ₹43k, MaxL=8) — STEP_LOCK.",
-    "sensex_5m_noise_area_g3": "📊 Real-Opt (25-26, G1+G2+G3, ITM-1): N=138 | WR 43.5% | PF 1.76 (+₹1.04L, DD ₹17k, MaxL=7) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
+    "nifty_5m_noise_area_g3": "📊 5yr Real-Opt (22-26, 3m G1+G2+G3, ITM-1): N=375 | WR 38.1% | PF 1.46 (+₹1.53L, DD ₹29k, 5/5 yrs green!) — STEP_LOCK.",
+    "sensex_5m_noise_area_g3": "📊 Real-Opt (25-26, 3m G1+G2+G3, ITM-1): N=142 | WR 43.7% | PF 1.70 (+₹96k, DD ₹15k) — ⚠️ BE_ONLY_EOD (exit 15:15 IST, NO BTST!).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
@@ -1484,7 +1504,9 @@ class NoiseAreaStepEngine:
     def _sigma(self, bm: int) -> Optional[float]:
         if len(self.hist_abs) < 10:
             return None
-        vals = [d[bm] for d in self.hist_abs if bm in d]
+        # Match nearest 5m warmup bucket when running on 3m live bars
+        key = (bm // 5) * 5
+        vals = [d[bm] if bm in d else d[key] for d in self.hist_abs if bm in d or key in d]
         if len(vals) < 10:
             return None
         return sum(vals) / len(vals)
@@ -1531,7 +1553,7 @@ class NoiseAreaStepEngine:
 
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float, live: bool,
                 token: str, contracts: list[dict]):
-        bm = (ts.hour * 60 + ts.minute) // 5 * 5
+        bm = ts.hour * 60 + ts.minute
         if self.cur_open is None:
             self.cur_open = o
         self.cur_h = h if self.cur_h is None else max(self.cur_h, h)
@@ -1753,6 +1775,8 @@ def main():
 
     seen_ts = {ts for ts, *_ in candles if ts.date() == today}
     seen_sx = {ts for ts, *_ in sx_candles if ts.date() == today}
+    seen_nf3: set[dt.datetime] = set()
+    seen_sx3: set[dt.datetime] = set()
     seen_fn = {ts for ts, *_ in fn_candles if ts.date() == today}
     seen_bnf = {ts for ts, *_ in bnf_candles if ts.date() == today}
     seen_sxf = {ts for ts, *_ in sx_fut_candles if ts.date() == today}
@@ -1762,14 +1786,19 @@ def main():
             for me in ml_nifty_engines:
                 me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
             na_nifty_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
-            na_nifty_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
     for ts, o, h, l, c in sx_candles:
         if ts.date() == today:
             sx_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
             for me in ml_sensex_engines:
                 me.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
             na_sensex_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
-            na_sensex_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
+    # Seed 3m G3 engines silently from today's completed 3m bars
+    for ts, o, h, l, c in fetch_3m_today(token, NIFTY_KEY):
+        seen_nf3.add(ts)
+        na_nifty_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=contracts)
+    for ts, o, h, l, c in fetch_3m_today(token, SENSEX_KEY):
+        seen_sx3.add(ts)
+        na_sensex_g3.step_5m(ts, o, h, l, c, live=False, token=token, contracts=sx_contracts)
     for ts, o, h, l, c in fn_candles:
         if ts.date() == today:
             fn_eng.step_5m(ts, o, h, l, c, live=False, token=token, contracts=fn_contracts)
@@ -1806,11 +1835,23 @@ def main():
                 f"🏁 Time: {now.strftime('%Y-%m-%d %H:%M IST')}\nAll engines finished cleanly.",
             )
             break
-        secs = (5 - (now.minute % 5)) * 60 - now.second + 6
-        if secs <= 0:
-            secs += 300
-        time_mod.sleep(secs)
+        s3 = (3 - (now.minute % 3)) * 60 - now.second + 6
+        s5 = (5 - (now.minute % 5)) * 60 - now.second + 6
+        if s3 <= 0:
+            s3 += 180
+        if s5 <= 0:
+            s5 += 300
+        time_mod.sleep(min(s3, s5))
         try:
+            # 3m G3 engines (exact 3m bar closes from 1m intraday endpoint)
+            for ts, o, h, l, c in fetch_3m_today(token, NIFTY_KEY):
+                if ts.date() == today and ts not in seen_nf3:
+                    seen_nf3.add(ts)
+                    na_nifty_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+            for ts, o, h, l, c in fetch_3m_today(token, SENSEX_KEY):
+                if ts.date() == today and ts not in seen_sx3:
+                    seen_sx3.add(ts)
+                    na_sensex_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             global _VIX_15M_CHG
             _VIX_15M_CHG = compute_vix_15m_chg(token)
             vix_now, vix_q25 = compute_vix_q25(token)
@@ -1823,7 +1864,6 @@ def main():
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     iv_nifty_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts, vix_now=vix_now, vix_q25=vix_q25)
                     na_nifty_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
-                    na_nifty_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
@@ -1833,7 +1873,6 @@ def main():
                         me.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     iv_sensex_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts, vix_now=vix_now, vix_q25=vix_q25)
                     na_sensex_eng.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
-                    na_sensex_g3.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
