@@ -315,7 +315,7 @@ STRATEGY_EDGE = {
     "banknifty_5m_noise_area_g3": "📊 Unseen OOS (24-26, 5m G1+G2+G3, ITM-1, R=0.20%): N=108 | WR 37.0% | PF 1.30 (+₹30k, DD ₹27k) — STEP_LOCK (3/3 idx proven).",
     "banknifty_5m_or10_g3": "📊 Unseen OOS (24-26, OR10 <09:45 + G2+G3, ITM-1, R=0.25%): N=94 | WR 42.6% | PF 1.22 (+₹22k, DD ₹29k) — STEP_LOCK (3/3 idx proven).",
     "banknifty_5m_round500_bounce": "⚠️ BNF-ONLY (24-26, prevR>=1.15%, 500-pt flush): N=116 | WR 53.4% | PF 1.29 (+₹55k, 3/3 green) — +15%/-15% opt SL (lost on NIFTY/SENSEX!).",
-    "banknifty_5m_gapup_dip_ce": "📊 BNF-ONLY (24-26, GapUp>0.05% + Dip<=-0.30% <=11:30): N=90 | WR 63.3% | PF 1.82 (+₹43k, DD ₹15k, 3/3 green!) — +15%/-15% opt SL, 30m exit (0% BTST).",
+    "banknifty_5m_gapfade_snap": "📊 BNF-ONLY (24-26, prevR>=1.15%, Gap>±0.05% + Fade±0.30% <=11:30): N=84 | WR 69.0% | PF 3.01 (+₹77k, DD ₹3.5k, 3/3 green!) — +10%/-10% opt SL, 30m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
     "banknifty_30m_open_drive": "⚠️ WEAK 2YR EDGE: 54.1% hit +0.5R | WR 56.8% | PF 0.92 — size tiny or skip!",
@@ -358,7 +358,7 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "sensex_5m_noise_area",
         "nifty_5m_noise_area_g3",
         "banknifty_5m_noise_area_g3",
-        "banknifty_5m_gapup_dip_ce",
+        "banknifty_5m_gapfade_snap",
         "or10_g3",
         "nifty_1h_cpr_trail",
         "nifty_15m_nr7_orb",
@@ -535,7 +535,7 @@ def log_trade(row: dict) -> None:
     if strat in ("nifty_5m_pivot_r1", "nifty_15m_or_low_sweep") and row.get("g3_pass") is True:
         prio_tag = "[P1 HIGH]"
     g3_val = row.get("g3_pass")
-    is_g3_pass = (g3_val is True) or strat.endswith("_g3") or (strat == "banknifty_5m_gapup_dip_ce")
+    is_g3_pass = (g3_val is True) or strat.endswith("_g3") or (strat == "banknifty_5m_gapfade_snap")
     trade_key = (strat, row.get("symbol", ""))
     if act == "ENTRY":
         if not is_g3_pass:
@@ -2114,38 +2114,51 @@ class Round500BounceEngine:
 
 
 class GapUpDipCeEngine:
-    """BANKNIFTY-only morning GapUp + DipBelowOpen -> CE snapback scalp.
+    """BANKNIFTY-only 2-sided morning Gap-Fade Snapback engine (CE + PE, prevR >= 1.15%).
 
     Reverse-engineered from real Dec 2026 Groww orders and verified 3/3 green years
-    on BANKNIFTY (2024-26, real 1m ITM-1 options, 1 lot=30, roll_0dte=True, after costs):
-      Gap>0.05%, Dip<=-0.30% <=11:30 IST, +15% TP / -15% SL / 30m max hold (0% BTST):
-      N=90, WR 63.3%, PF 1.82 (+₹43,109, DD ₹14,908 | 24:1.09 / 25:1.52 / 26:3.79).
-    NOTE: Lost 0/9 on NIFTY (22-26) & SENSEX (25-26) — strictly BANKNIFTY only!
+    on BANKNIFTY (2024-03-18 -> 2026-06-30, real 1m ITM-1 options, 1 lot=30, after costs):
+      prevR >= 1.15%, <=11:30 IST, +10% TP / -10% SL / 30m max hold (0% BTST):
+        - GapUp > +0.05% + Dip <= -0.30% -> CE : N=42, WR 76.2%, PF 3.36 (+₹41,841)
+        - GapDn < -0.05% + Spike >= +0.30% -> PE: N=42, WR 61.9%, PF 2.71 (+₹34,982)
+        - Combined (CE+PE): N=84 (~3.1/mo), WR 69.0%, PF 3.01 (+₹76,823, DD ₹3,517 | 24:3.80 / 25:3.02 / 26:2.82).
+    NOTE: Strictly BANKNIFTY only (NIFTY 5yr was thin PF 1.15; SENSEX failed).
     """
 
-    def __init__(self, tag: str = "banknifty_5m_gapup_dip_ce", step: int = 100,
+    def __init__(self, tag: str = "banknifty_5m_gapfade_snap", step: int = 100,
                  lot_size: int = 30, sym_prefix: str = "BANKNIFTY",
                  gap_min_pct: float = 0.05, dip_pct: float = 0.30,
-                 max_hold_min: int = 30):
+                 prev_rng_min_pct: float = 1.15, opt_tp_pct: float = 0.10,
+                 opt_sl_pct: float = 0.10, max_hold_min: int = 30):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
         self.sym_prefix = sym_prefix
         self.gap_min_pct = gap_min_pct
         self.dip_pct = dip_pct
+        self.prev_rng_min_pct = prev_rng_min_pct
+        self.opt_tp_pct = opt_tp_pct
+        self.opt_sl_pct = opt_sl_pct
         self.max_hold_min = max_hold_min
         self.cur_day: Optional[dt.date] = None
         self.prev_close: Optional[float] = None
         self.last_close: Optional[float] = None
+        self.prev_rng_pct: Optional[float] = None
         self.day_o: Optional[float] = None
+        self.day_h: Optional[float] = None
+        self.day_l: Optional[float] = None
         self.traded_today = False
         self.pos: Optional[dict] = None
 
     def new_day(self) -> None:
         if self.last_close is not None and self.last_close > 0:
             self.prev_close = self.last_close
+        if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
+            self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
         self.cur_day = None
         self.day_o = None
+        self.day_h = None
+        self.day_l = None
         self.traded_today = False
         self.pos = None
 
@@ -2157,10 +2170,15 @@ class GapUpDipCeEngine:
                 self._close(ts, c, "eod_roll", token)
             if self.last_close is not None and self.last_close > 0:
                 self.prev_close = self.last_close
+            if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
+                self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
             self.cur_day = d_cur
-            self.day_o = o
+            self.day_o, self.day_h, self.day_l = o, h, l
             self.traded_today = False
             self.pos = None
+        else:
+            self.day_h = h if self.day_h is None else max(self.day_h, h)
+            self.day_l = l if self.day_l is None else min(self.day_l, l)
         self.last_close = c
 
         if self.pos is not None:
@@ -2169,11 +2187,11 @@ class GapUpDipCeEngine:
             if live and p["entry_ask"] > 0:
                 ltp, bid, _ = fetch_quote(token, p["key"])
                 px = bid if bid > 0 else ltp
-                if px > 0 and px <= p["entry_ask"] * 0.85:
-                    self._close(ts, c, "opt_sl_15pct", token, q=(ltp, bid, 0.0))
+                if px > 0 and px <= p["entry_ask"] * (1.0 - self.opt_sl_pct):
+                    self._close(ts, c, f"opt_sl_{int(self.opt_sl_pct*100)}pct", token, q=(ltp, bid, 0.0))
                     return
-                if px > 0 and px >= p["entry_ask"] * 1.15:
-                    self._close(ts, c, "opt_tp_15pct", token, q=(ltp, bid, 0.0))
+                if px > 0 and px >= p["entry_ask"] * (1.0 + self.opt_tp_pct):
+                    self._close(ts, c, f"opt_tp_{int(self.opt_tp_pct*100)}pct", token, q=(ltp, bid, 0.0))
                     return
             if elapsed_min >= self.max_hold_min:
                 if live:
@@ -2194,29 +2212,36 @@ class GapUpDipCeEngine:
             return
         if self.prev_close is None or self.prev_close <= 0 or self.day_o is None or self.day_o <= 0:
             return
-        gap_pct = (self.day_o - self.prev_close) / self.prev_close * 100.0
-        if gap_pct <= self.gap_min_pct:
+        if self.prev_rng_pct is None or self.prev_rng_pct < self.prev_rng_min_pct:
             return
-        if c > self.day_o * (1.0 - self.dip_pct / 100.0):
+        gap_pct = (self.day_o - self.prev_close) / self.prev_close * 100.0
+        opt: Optional[str] = None
+        if gap_pct > self.gap_min_pct and c <= self.day_o * (1.0 - self.dip_pct / 100.0):
+            opt = "CE"
+        elif gap_pct < -self.gap_min_pct and c >= self.day_o * (1.0 + self.dip_pct / 100.0):
+            opt = "PE"
+        if opt is None:
             return
 
-        con = resolve_contract(contracts, d_cur, c, "CE", step=self.step, strike_offset=-1, roll_0dte=True)
+        con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if not con:
             return
         ltp, bid, ask = fetch_quote(token, con["instrument_key"])
-        sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} CE"
-        self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": "CE", "dir": "long",
+        sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} {opt}"
+        self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt,
+                    "dir": "long" if opt == "CE" else "short",
                     "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask}
         self.traded_today = True
-        dip_now = (c - self.day_o) / self.day_o * 100.0
-        log_trade({"strategy": self.tag, "side": "CE", "symbol": sym,
+        move_now = (c - self.day_o) / self.day_o * 100.0
+        tp_p, sl_p = int(self.opt_tp_pct * 100), int(self.opt_sl_pct * 100)
+        log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                    "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
-                   "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "gapup_dip_ce",
+                   "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": f"gapfade_snap_{opt.lower()}",
                    "lots": f"1 ({self.lot_size} qty)",
-                   "spot_sl": f"-15% opt SL (~{ask*0.85:.1f})",
-                   "spot_tp1": f"+15% opt TP (~{ask*1.15:.1f}) | {self.max_hold_min}m time exit",
+                   "spot_sl": f"-{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
+                   "spot_tp1": f"+{tp_p}% opt TP (~{ask*(1.0+self.opt_tp_pct):.1f}) | {self.max_hold_min}m time exit",
                    "g3_pass": True,
-                   "wick_note": f"🪂 GAP-UP DIP CE | Gap {gap_pct:+.2f}% | Dip {dip_now:+.2f}% vs open ({self.day_o:.1f}) | BNF-only, {self.max_hold_min}m max hold (0% BTST)"})
+                   "wick_note": f"🪂 GAP-FADE SNAP {opt} | prevR {self.prev_rng_pct:.2f}% >= {self.prev_rng_min_pct:.2f}% | Gap {gap_pct:+.2f}% | Move {move_now:+.2f}% vs open | BNF-only, {self.max_hold_min}m (0% BTST)"})
 
     def _close(self, ts: dt.datetime, spot: float, reason: str, token: str,
                q: Optional[tuple[float, float, float]] = None) -> None:
@@ -2227,7 +2252,7 @@ class GapUpDipCeEngine:
         ex_px = bid if bid > 0 else ltp
         pnl_r = (ex_px - p["entry_ask"]) * self.lot_size if (ex_px > 0 and p["entry_ask"] > 0) else 0.0
         pnl_l = (ltp - p["entry_ltp"]) * self.lot_size if (ltp > 0 and p["entry_ltp"] > 0) else 0.0
-        log_trade({"strategy": self.tag, "side": "CE", "symbol": p["symbol"],
+        log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
                    "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
                    "spot": spot, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ex_px, "reason": reason,
                    "g3_pass": True,
@@ -2331,7 +2356,7 @@ def main():
     na_bnf_g3 = NoiseAreaStepEngine("banknifty_5m_noise_area_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True)
     or10_bnf = Or10G3Engine("banknifty_5m_or10_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0025, be_only_eod=False)
     r500_bnf = Round500BounceEngine("banknifty_5m_round500_bounce", step=100, lot_size=30, sym_prefix="BANKNIFTY", rstep=500)
-    gapdip_bnf = GapUpDipCeEngine("banknifty_5m_gapup_dip_ce", step=100, lot_size=30, sym_prefix="BANKNIFTY")
+    gapdip_bnf = GapUpDipCeEngine("banknifty_5m_gapfade_snap", step=100, lot_size=30, sym_prefix="BANKNIFTY")
     today = dt.date.today()
 
     def _warmup(engine, c_list, c_cons):
