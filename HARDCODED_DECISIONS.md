@@ -63,6 +63,12 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - `banknifty_5m_noise_area_g3` (`[P1 HIGH]`, `prevR < 1.15%`, `R=0.20%`, `STEP_LOCK`): `n=108, PF 1.30 (+₹29.7k, DD ₹26.6k)` — unseen 3rd index!
   - `banknifty_5m_or10_g3` (`[P1 HIGH]`, `prevR < 1.15%`, `R=0.25%`, `STEP_LOCK`): `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)` — 3/3 indices passed!
   - `banknifty_5m_round500_bounce` (`[P2 MED]`, **`prevR >= 1.15%` ONLY**, `500`-pt flush bounce, `+15% / -15%` option SL): `n=116, WR 53.4%, PF 1.29 (+₹55.0k, DD ₹29.0k | 24:1.50 / 25:1.01 / 26:1.41)`. **0 days overlap** with `G3/OR10`. *Strictly `BANKNIFTY` only — lost 16/16 on `NIFTY`/`SENSEX`.*
+- **`banknifty_5m_gapup_dip_ce` (`paper_trade.py`, `[P1 HIGH]`, `BANKNIFTY` ONLY, `0% BTST`):**
+  - Reverse-engineered directly from real Dec 2026 Groww orders (`FADE_DIP/FADE_DAY`: `8W/2L, 80.0% WR, +₹30,883`).
+  - Rule: `GapUp > +0.05%`, `09:15–11:30 IST`, first closed `5m` bar with `close <= day_open * 0.997` (`dip <= -0.30%`), buy `ITM-1 CE` (1 lot = `30`, `roll_0dte=True`), exit `+15%` opt TP / `-15%` opt SL / **`30m` time stop** (`0% BTST`).
+  - Real 1m `ITM-1` option validation (`2024–26`, after brokerage/STT/slippage): `n=90, WR 63.3%, PF 1.82 (+₹43,109, DD ₹14,908 | 24:1.09 / 25:1.52 / 26:3.79)`, `9/9` variants green on `BANKNIFTY` (`Gap<=0` control lost `PF 0.55, -₹34.8k`).
+  - *Strictly `BANKNIFTY` only:* lost `0/9` on `NIFTY` (`22–26`, though `26` alone was `8/9` green) and `0/9` on `SENSEX` (`25–26`).
+  - Alerts enabled on phone via `[P1 HIGH]` + `g3_pass=True`.
 - **`Or10G3Engine` (`nifty_5m_or10_g3` & `sensex_5m_or10_g3`, `[P1 HIGH]`, dedicated `< 09:45` morning engine)**
   - Rules: `09:15–09:20` range broken by closed `5m` bar in `09:25–09:40 IST` (same color as breakout), **`G2` (`gap_aligned >= -0.15%`) + `G3` (`prev_day_range < 1.15%`)**, **`R=0.25%`**, `ITM-1`, 1 lot max, `roll_0dte=True` (side-by-side `0DTE ITM-1` quote on `NIFTY` expiry). `NIFTY` uses `STEP_LOCK`; `SENSEX` uses `BE_ONLY_EOD` (w/ EOD warning).
   - *Real 1m `ITM-1` (3/3 indices passed!):* `NIFTY (2022–26)`: `n=347, PF 1.28 (+₹108.8k, DD ₹38.8k, 4/5 green)`; `SENSEX (2025–26)`: `n=118, PF 1.60 (+₹79.4k, DD ₹19.3k, 2/2 green)`; `BANKNIFTY (2024–26, unseen)`: `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)`.
