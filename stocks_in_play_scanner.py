@@ -84,17 +84,44 @@ def pick_atm_ce(ce_list: list[dict], spot: float, today: dt.date) -> dict | None
 
 
 def fetch_opt_quote(token: str, ikey: str) -> tuple[float, float, float]:
+    ltp, bid, ask, _, _ = fetch_opt_quote_full(token, ikey)
+    return ltp, bid, ask
+
+
+def fetch_opt_quote_full(token: str, ikey: str) -> tuple[float, float, float, float, float]:
+    """Return (ltp, bid, ask, volume, oi). Uses 0.0 for missing depth prices (never spoofs ltp as bid/ask)."""
     qk = urllib.parse.quote(ikey, safe="")
     try:
         data = api_get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={qk}", token).get("data", {})
         q = next(iter(data.values()), {}) if isinstance(data, dict) else {}
         ltp = float(q.get("last_price") or 0.0)
         depth = q.get("depth") or {}
-        bid = float((depth.get("buy") or [{}])[0].get("price") or ltp)
-        ask = float((depth.get("sell") or [{}])[0].get("price") or ltp)
-        return ltp, bid, ask
+        buy0 = (depth.get("buy") or [{}])[0]
+        sell0 = (depth.get("sell") or [{}])[0]
+        bid = float(buy0.get("price") or 0.0)
+        ask = float(sell0.get("price") or 0.0)
+        vol = float(q.get("volume") or 0.0)
+        oi = float(q.get("oi") or 0.0)
+        return ltp, bid, ask, vol, oi
     except Exception:
-        return 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+
+
+def is_option_liquid(ltp: float, bid: float, ask: float, oi: float, max_spread_pct: float = 5.0) -> tuple[bool, str]:
+    """Hard liquidity gate to prevent illiquid/stale option alerts (e.g. AMBUJACEM LTP=0, Vol=0, OI=0)."""
+    if ltp <= 0:
+        return False, "LTP=0"
+    if bid <= 0 or ask <= 0:
+        return False, f"No Bid/Ask ({bid:.2f}/{ask:.2f})"
+    if ask < bid:
+        return False, f"Crossed ({bid:.2f}/{ask:.2f})"
+    if oi <= 0:
+        return False, "OI=0"
+    mid = 0.5 * (bid + ask)
+    spread_pct = (ask - bid) / mid * 100.0 if mid > 0 else 999.0
+    if spread_pct > max_spread_pct:
+        return False, f"Spread {spread_pct:.1f}% > {max_spread_pct:.0f}%"
+    return True, f"Spread {spread_pct:.1f}%"
 
 
 def parse_candles(raw: list) -> list[tuple[dt.datetime, float, float, float, float, float]]:
@@ -254,25 +281,26 @@ def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: flo
     opt_block = ""
     if opt_info:
         ltp, bid, ask = opt_info["ltp"], opt_info["bid"], opt_info["ask"]
-        ref = ask if ask > 0 else ltp
-        if ref > 0:
+        oi = float(opt_info.get("oi") or 0.0)
+        vol = float(opt_info.get("vol") or 0.0)
+        liq_ok, liq_reason = is_option_liquid(ltp, bid, ask, oi, max_spread_pct=5.0)
+        if not liq_ok:
+            opt_block = (
+                f"\n🚫 OPTION ILLIQUID ({liq_reason}, Vol={vol:.0f}, OI={oi:.0f}) — EQUITY MIS ONLY\n"
+                f"   Contract skipped: {opt_info['symbol']} (Lot: {opt_info['lot']})\n"
+            )
+        else:
+            ref = ask
             delta = 0.50
             opt_sl = max(0.5, ref - r * delta)
             opt_tgt = ref + 2.0 * r * delta
             lot_cost = ref * opt_info["lot"]
-            spread_pct = ((ask - bid) / ref * 100.0) if (ask > 0 and bid > 0) else 0.0
-            warn = ""
-            if lot_cost > capital:
-                warn = f" ⚠️ (>₹{capital:.0f} cap)"
-            elif spread_pct > 3.0:
-                warn = f" ⚠️ Wide spread ({spread_pct:.1f}%)"
+            warn = f" ⚠️ (>₹{capital:.0f} cap)" if lot_cost > capital else ""
             opt_block = (
                 f"\n📞 ATM Call: {opt_info['symbol']}  (Lot: {opt_info['lot']} | 1-Lot ~₹{lot_cost:.0f}{warn})\n"
-                f"💵 Opt Ask: {ask:.2f} (LTP: {ltp:.2f} | Bid: {bid:.2f})\n"
+                f"💵 Opt Ask: {ask:.2f} (LTP: {ltp:.2f} | Bid: {bid:.2f} | {liq_reason} | Vol: {vol:.0f} | OI: {oi:.0f})\n"
                 f"🎯 Opt Target: ~{opt_tgt:.2f}   |   🛑 Opt SL: ~{opt_sl:.2f}  [delta ~0.50]\n"
             )
-        else:
-            opt_block = f"\n📞 ATM Call: {opt_info['symbol']}  (Lot: {opt_info['lot']} — quote N/A)\n"
 
     title = f"[STOCK IN PLAY] BUY {sym} ({hit['strat']})"
     body = (
@@ -379,10 +407,12 @@ def main():
                             if k_id not in alerted:
                                 alerted.add(k_id)
                                 opt_info = None
+                                opt_liq_ok = False
                                 con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
                                 if con:
-                                    ltp, bid, ask = fetch_opt_quote(token, con["key"])
-                                    opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask}
+                                    ltp, bid, ask, vol, oi = fetch_opt_quote_full(token, con["key"])
+                                    opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask, "vol": vol, "oi": oi}
+                                    opt_liq_ok, _ = is_option_liquid(ltp, bid, ask, oi, max_spread_pct=5.0)
                                 open_positions[k_id] = {
                                     "sym": sym,
                                     "key": baselines[sym]["key"],
@@ -390,8 +420,8 @@ def main():
                                     "entry": hit["entry"],
                                     "sl": hit["sl"],
                                     "tgt": hit.get("tgt", hit["entry"] + 2.0 * (hit["entry"] - hit["sl"])),
-                                    "opt_key": opt_info["key"] if opt_info else None,
-                                    "opt_symbol": opt_info["symbol"] if opt_info else None,
+                                    "opt_key": opt_info["key"] if (opt_info and opt_liq_ok) else None,
+                                    "opt_symbol": opt_info["symbol"] if (opt_info and opt_liq_ok) else None,
                                 }
                                 title, body = format_alert(sym, hit, opt_info)
                                 print(f"\n{title}\n{body}", flush=True)
