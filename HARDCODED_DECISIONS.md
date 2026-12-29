@@ -60,7 +60,7 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - **Bonus `COILED SPRING` badge (`prevR / RV5 < 1.0x`)** added to `MarketLabEngine` alerts (`NIFTY PF 1.42`, `SENSEX PF 1.62` combined; `SENSEX noise_area PF 1.95`).
   - **`MCX` `NOISE1H` `G1+G2+G3` badge (`hr < 18, gap >= -0.15%, prevR < 1.2×R14`, flag-only):** `GOLDM 2026` `PF 0.98 -> 1.29`, `SILVERM 2026` `PF 1.37 -> 1.56` (`G3` alone `1.62`).
 - **`BANKNIFTY` 3-Engine Uncorrelated Portfolio (`paper_trade.py`, `2024–26`, 1 lot = `30`, `ITM-1`, `roll_0dte=True`, `Ret/DD 2.21, +₹106.6k`):**
-  - `banknifty_5m_noise_area_g3` (`[P1 HIGH]`, `prevR < 1.15%`, `R=0.20%`, `STEP_LOCK`): `n=108, PF 1.30 (+₹29.7k, DD ₹26.6k)` — unseen 3rd index!
+  - `banknifty_5m_noise_area_g3` (**`[P3 LOW]`, CSV-ONLY MUTED** — `2024–26` `PF 1.30`, **but `2025–26` was `PF 0.91, -₹8,965, WR 32.3%, DD ₹26.6k`**; kept recording silently while `BANKNIFTY` focuses on `gapfade_snap`, `round500_bounce`, and `open_drive_g3`).
   - `banknifty_5m_or10_g3` (`[P1 HIGH]`, `prevR < 1.15%`, `R=0.25%`, `STEP_LOCK`): `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)` — 3/3 indices passed!
   - `banknifty_5m_round500_bounce` (`[P2 MED]`, **`prevR >= 1.15%` ONLY**, `500`-pt flush bounce, `+15% / -15%` option SL): `n=116, WR 53.4%, PF 1.29 (+₹55.0k, DD ₹29.0k | 24:1.50 / 25:1.01 / 26:1.41)`. **0 days overlap** with `G3/OR10`. *Strictly `BANKNIFTY` only — lost 16/16 on `NIFTY`/`SENSEX`.*
 - **`banknifty_5m_gapfade_snap` (`paper_trade.py`, `[P1 HIGH]`, `BANKNIFTY` ONLY, 2-sided `CE + PE`, `0% BTST`):**

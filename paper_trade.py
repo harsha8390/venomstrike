@@ -352,6 +352,7 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "sensex_15m_marubozu_hod",
         "iv_low_break_pe",
         "analyst_reclaim_watch",
+        "banknifty_5m_noise_area_g3",
     )
     p1 = (
         "sensex_15m_order_block",
@@ -360,7 +361,6 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "sensex_5m_pdh_break_08r",
         "sensex_5m_noise_area",
         "nifty_5m_noise_area_g3",
-        "banknifty_5m_noise_area_g3",
         "banknifty_5m_gapfade_snap",
         "open_drive_g3",
         "or10_g3",
@@ -539,7 +539,7 @@ def log_trade(row: dict) -> None:
     if strat in ("nifty_5m_pivot_r1", "nifty_15m_or_low_sweep") and row.get("g3_pass") is True:
         prio_tag = "[P1 HIGH]"
     g3_val = row.get("g3_pass")
-    is_g3_pass = (g3_val is True) or strat.endswith("_g3") or (strat == "banknifty_5m_gapfade_snap")
+    is_g3_pass = ((g3_val is True) or strat.endswith("_g3") or (strat == "banknifty_5m_gapfade_snap")) and (strat != "banknifty_5m_noise_area_g3")
     trade_key = (strat, row.get("symbol", ""))
     if act == "ENTRY":
         if not is_g3_pass:
