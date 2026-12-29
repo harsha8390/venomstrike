@@ -80,6 +80,12 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
     - `banknifty_5m_open_drive_g3` (`2024–26`): `N=43, WR 46.5%, PF 1.35 (+₹11,087, DD ₹8,031)`.
     - Contrast: `prevR >= 1.15%` lost `3/3` indices (`PF 0.67 / 0.78 / 0.81`).
   - Rejected `SENSEX BIG_GAP_FADE` (failed `NIFTY` `PF 0.77` & `BANKNIFTY` `9/9` red `PF 0.61–0.79`).
+- **`nifty_5m_ifvg_g3` & `sensex_5m_ifvg_g3` (`paper_trade.py`, `[P1 HIGH]`, `0% BTST`):**
+  - Rule: **`prevR < 1.15%`**, **`<= 12:25 IST`**, 3-bar `5m` FVG gap **`>= 0.05%`**, first closed `5m` bar closing completely through opposite edge (bullish FVG `c < bot` → `PE`; bearish FVG `c > top` → `CE`), `G2 OFF`, `ITM-1` (1 lot, `roll_0dte=True`), exit **`+20%` opt TP / `-15%` opt SL / `60m` time stop** (`0% BTST`).
+  - Real 1m `ITM-1` option validation (after brokerage/STT/slippage):
+    - `nifty_5m_ifvg_g3` (`2022–26`): **`N=420 (~7.2/mo), WR 49.3%, PF 1.22 (+₹55,474, DD ₹12,804, Ret/DD 4.33 | 22:1.30 23:1.17 24:1.10 25:1.33 26:1.23)`** (`75%` kept without top 3 winners).
+    - `sensex_5m_ifvg_g3` (`2025–26`): **`N=135 (~7.5/mo), WR 51.1%, PF 1.46 (+₹38,352, DD ₹8,582, Ret/DD 4.47 | 24:1.51 25:1.50 26:1.30)`** (`65%` kept without top 3 winners).
+  - *Excluded:* `BANKNIFTY IFVG G3` (`PF 0.80, -₹13.8k`) and classic `5m FVG` retest (`12/12` red across all 3 indices).
 - **`Or10G3Engine` (`nifty_5m_or10_g3` & `sensex_5m_or10_g3`, `[P1 HIGH]`, dedicated `< 09:45` morning engine)**
   - Rules: `09:15–09:20` range broken by closed `5m` bar in `09:25–09:40 IST` (same color as breakout), **`G2` (`gap_aligned >= -0.15%`) + `G3` (`prev_day_range < 1.15%`)**, **`R=0.25%`**, `ITM-1`, 1 lot max, `roll_0dte=True` (side-by-side `0DTE ITM-1` quote on `NIFTY` expiry). `NIFTY` uses `STEP_LOCK`; `SENSEX` uses `BE_ONLY_EOD` (w/ EOD warning).
   - *Real 1m `ITM-1` (3/3 indices passed!):* `NIFTY (2022–26)`: `n=347, PF 1.28 (+₹108.8k, DD ₹38.8k, 4/5 green)`; `SENSEX (2025–26)`: `n=118, PF 1.60 (+₹79.4k, DD ₹19.3k, 2/2 green)`; `BANKNIFTY (2024–26, unseen)`: `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)`.
