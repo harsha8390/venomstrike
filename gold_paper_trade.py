@@ -575,6 +575,8 @@ def _build_conviction_notes(
         notes.append("🔥 SILVER PDH/PDL SWEEP: 15m PDH/PDL liquidity sweep + >=1.5x vol (7m PF 1.65, WR 49.1%, 2R target).")
     elif tag == "NOISE1H":
         notes.append("🔥 NOISE AREA 1H (STEP_LOCK): Zarattini 14d band | BE@1R, +1R@2R, +2R@3R | 2yr PF: Gold 1.20 / Silver 1.26 / Crude 1.18.")
+        if p_info.get("g3_note"):
+            notes.append(p_info["g3_note"])
     elif tf_label == "15m":
         if bar_ts.hour >= 18:
             notes.append("⚠️ CAUTION: Late US session (>=18:00 IST) — 2yr PF drops to 0.82-0.85 due to US-open whipsaws & less time before 23:10 EOD.")
@@ -681,6 +683,18 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             continue
         r = c * max(0.0025, avg_rng * 0.30)
         sl = c - d * r
+        prev_last_db = by_day[prev_ds[-1]]
+        prev_rng = (max(x[2] for x in prev_last_db) - min(x[3] for x in prev_last_db)) / prev_last_db[0][1] if prev_last_db[0][1] > 0 else 0.0
+        prev_rng_ratio = (prev_rng / avg_rng) if avg_rng > 0 else 1.0
+        gp_pct = ((o0 - prev_c) / prev_c * 100.0) if prev_c > 0 else 0.0
+        g1_ok = hr < 18
+        g2_ok = (gp_pct * d) >= -0.15
+        g3_ok = prev_rng_ratio < 1.2
+        if g1_ok and g2_ok and g3_ok:
+            g3_note = f"🟢 G3 PASS (hr<18, gap {gp_pct*d:+.2f}%, prevR {prev_rng_ratio:.2f}x R14 — GOLD 1.29 / SILVER 1.56)"
+        else:
+            fails = [x for ok, x in [(g1_ok, "hr>=18"), (g2_ok, f"gap {gp_pct*d:+.2f}%"), (g3_ok, f"prevR {prev_rng_ratio:.2f}x R14")] if not ok]
+            g3_note = f"⚠️ G3 FAIL ({', '.join(fails)})"
         pos = {
             "ts": ts,
             "dir": "long" if d == 1 else "short",
@@ -690,6 +704,7 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             "r": r,
             "peak_r": 0.0,
             "tp": c + d * 2.0 * r,
+            "g3_note": g3_note,
         }
         if ts == last_bar_ts:
             ev = ("ENTRY", pos, c, 0.0, "noise1h")

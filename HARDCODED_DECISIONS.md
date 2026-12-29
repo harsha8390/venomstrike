@@ -52,6 +52,8 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - `[P3 LOW]` engines (weak/negative real-opt edges + shadow watches) **log silently to `trades.csv` ONLY** (`notify()` skipped).
   - **Market-wide `G1+G2+G3` badge (`< 12:30 IST`, `gap_aligned >= -0.15%`, `prev_day_range < 1.15%`)** added to every `MarketLabEngine` alert (`11/13` strategies improved without re-tuning, e.g. `sensex_15m_order_block` `PF 1.34 -> 2.90`, `sensex_5m_pivot_r1` `1.01 -> 1.64`, `nifty_15m_or_low_sweep` `1.15 -> 1.56`, `nifty_5m_pivot_r1` `1.04 -> 1.38`).
   - **Conditional `[P1 HIGH]` promotion:** `nifty_5m_pivot_r1` and `nifty_15m_or_low_sweep` fire live phone alerts **ONLY when `g3_pass=True`** (stay muted to CSV otherwise).
+  - **Bonus `COILED SPRING` badge (`prevR / RV5 < 1.0x`)** added to `MarketLabEngine` alerts (`NIFTY PF 1.42`, `SENSEX PF 1.62` combined; `SENSEX noise_area PF 1.95`).
+  - **`MCX` `NOISE1H` `G1+G2+G3` badge (`hr < 18, gap >= -0.15%, prevR < 1.2×R14`, flag-only):** `GOLDM 2026` `PF 0.98 -> 1.29`, `SILVERM 2026` `PF 1.37 -> 1.56` (`G3` alone `1.62`).
 - **`AnalystReclaimWatchEngine` (`nifty_/sensex_/banknifty_analyst_reclaim_watch`, `[P3 LOW]` CSV-only shadow watch)**
   - Models the analyst's `09:25–09:50` opening dip-and-reclaim (`PrevC` reclaim after red/green `09:15` bar) + `+15%` option TP + **`10:30` exit** + **HARD clamped `[0.10%, 0.35%]` safety SL** (NEVER `NO SL`). Collected silently in `trades.csv` until live behavior matches or is rejected.
   - *Real 1m `ITM-1` (2022–26):* did **not** generalize mechanically (`NIFTY A1 PF 0.79–0.91`, `BANKNIFTY 20/20 red PF 0.63–0.97`). Kept strictly shadow-only.

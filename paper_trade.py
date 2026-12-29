@@ -846,6 +846,7 @@ class MarketLabEngine:
         self.prev_day_c: Optional[float] = None
         self.prev_rng_pct: Optional[float] = None
         self.daily_ranges: list[float] = []
+        self.daily_rng_pcts: list[float] = []
         self.is_nr7 = False
         self.cpr_top: Optional[float] = None
         self.cpr_bot: Optional[float] = None
@@ -885,6 +886,8 @@ class MarketLabEngine:
             self.daily_ranges.append(rng)
             self.prev_day_c = self.day_c
             self.prev_rng_pct = (rng / self.day_o * 100.0) if (self.day_o and self.day_o > 0) else None
+            if self.prev_rng_pct is not None:
+                self.daily_rng_pcts.append(self.prev_rng_pct)
             if len(self.daily_ranges) >= 7:
                 self.is_nr7 = rng <= min(self.daily_ranges[-7:])
             self.pdh, self.pdl = self.day_h, self.day_l
@@ -1253,6 +1256,12 @@ class MarketLabEngine:
                 if not g2_ok: fails.append(f"gap {gap_al:+.2f}%")
                 if not g3_ok: fails.append(f"prevR {self.prev_rng_pct:.2f}%" if self.prev_rng_pct is not None else "prevR N/A")
                 g3_note = f"⚠️ G3 FAIL ({', '.join(fails)})"
+            if self.prev_rng_pct is not None and len(self.daily_rng_pcts) >= 6:
+                rv5_pct = sum(self.daily_rng_pcts[-6:-1]) / 5.0
+                if rv5_pct > 0:
+                    ratio_rv = self.prev_rng_pct / rv5_pct
+                    if ratio_rv < 1.0:
+                        g3_note += f" | 🔥 COILED SPRING (prevR {ratio_rv:.2f}x RV5)"
             print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} SL={sl:.1f} ({tp_desc}) | {g3_note}")
             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
