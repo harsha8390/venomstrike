@@ -51,6 +51,10 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
 - **Strict `G3 PASS`-only phone alerts (`paper_trade.py`):**
   - Every `ENTRY` that is **NOT** `g3_pass=True` or `*_g3` (including `G3 FAIL` `[P1 HIGH]` entries, legacy non-G3 engines, `[P3 LOW]`, and shadow watches) is **muted to `trades.csv` ONLY** (and its corresponding `EXIT` is muted too via `_MUTED_TRADES`).
   - Only **`⭐ [IMPORTANT · G3 PASS]`** trades ever buzz the phone — eliminating misleading `[P1 HIGH]` alerts on counter-gap or post-`12:30` chop setups.
+- **Upstox Dry-Run Execution Linkage (`broker_upstox.py`, NO live orders):**
+  - Hard double-lock: `LIVE_ORDERS_ENABLED = False` + requires `UPSTOX_ENABLE_LIVE=YES_I_APPROVE`.
+  - Enforces `max_lots=1`, `g3_pass_only=True`, `max_daily_loss_rs=4000`, intraday `product='I'` (NO BTST), mandatory paired `SL` payload, and `09:15–14:30 IST` window.
+  - Current `.env` token is `ANALYTICS_ONLY` (market data HTTP 200; profile/funds/orders HTTP 401 — daily OAuth Trading API token required later when ready for live execution).
   - **Market-wide `G1+G2+G3` badge + top-of-alert lock-screen tag (`paper_trade.py`):** Every `ENTRY` puts **`⭐ [IMPORTANT · G3 PASS]`** (for `g3_pass=True` or `*_g3` engines) or **`⚠️ [SKIP? · G3 FAIL]`** (for `g3_pass=False`) right at the **start of the title and line 1 of the body** so conviction is readable in 0.5 seconds without scrolling.
   - **Conditional `[P1 HIGH]` promotion:** `nifty_5m_pivot_r1` and `nifty_15m_or_low_sweep` fire live phone alerts **ONLY when `g3_pass=True`** (stay muted to CSV otherwise).
   - **Bonus `COILED SPRING` badge (`prevR / RV5 < 1.0x`)** added to `MarketLabEngine` alerts (`NIFTY PF 1.42`, `SENSEX PF 1.62` combined; `SENSEX noise_area PF 1.95`).
