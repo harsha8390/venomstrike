@@ -48,7 +48,11 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - *5yr SENSEX spot-TWAP proxy (`2022-01-03 -> 2026-12-22`, cost `6.0 pts`):* `wick_only` `n=663, WR 37.6%, PF 0.98 (-880.8 pts, DD 4,344.7)` vs **`close_and_color` `n=366, WR 41.5%, PF 1.07 (+1,734.1 pts, DD 1,728.2)`** — cut Max DD by **60%** and turned a net loser positive.
   - Passes `spot_ref` (`SENSEX` spot) instead of futures price to `resolve_contract()` so strike selection isn't shifted OTM by the futures basis.
   - Downgraded from `[P1 HIGH]` to `[P2 MED]` based on 5yr `PF 1.07`.
-- **Alert-priority re-tiering from REAL 1m option premiums (`2025–2026`, `roll_0dte=True`, alert labels ONLY)**
+- **Alert-priority re-tiering + `[P3 LOW]` phone-alert mute (`paper_trade.py`)**
+  - `[P3 LOW]` engines (weak/negative real-opt edges + shadow watches) now **log silently to `trades.csv` ONLY** (`notify()` skipped) to eliminate alert pollution from losing engines like `nifty_15m_bb_squeeze`.
+- **`AnalystReclaimWatchEngine` (`nifty_/sensex_/banknifty_analyst_reclaim_watch`, `[P3 LOW]` CSV-only shadow watch)**
+  - Models the analyst's `09:25–09:50` opening dip-and-reclaim (`PrevC` reclaim after red/green `09:15` bar) + `+15%` option TP + **`10:30` exit** + **HARD clamped `[0.10%, 0.35%]` safety SL** (NEVER `NO SL`). Collected silently in `trades.csv` until live behavior matches or is rejected.
+  - *Real 1m `ITM-1` (2022–26):* did **not** generalize mechanically (`NIFTY A1 PF 0.79–0.91`, `BANKNIFTY 20/20 red PF 0.63–0.97`). Kept strictly shadow-only.
   - Downgraded to `[P3 LOW]`: `nifty_5m_pdh_break` (`Opt PF 0.91`, `-₹14.8k`), `nifty_5m_pivot_r1` (`0.93`, `-₹14.0k`), `nifty_15m_bb_squeeze` (`0.92`, `-₹4.4k`), `nifty_15m_or_low_sweep` (`0.90`, `-₹10.4k`), `sensex_15m_marubozu_hod` (`0.91`, `-₹6.5k`).
   - Kept `[P1 HIGH]`: `sensex_15m_order_block` (`1.25`, `+₹24.0k`), `sensex_15m_bb_squeeze_08r` (`1.15`, `60.6%` WR, green both yrs), `nifty_1h_cpr_trail` (`1.13`, `+₹29.9k`), `sensex_5m_pdh_break_08r` (`1.09`, `+₹10.7k`), `nifty_15m_nr7_orb` (`1.09`, `+₹2.2k`), `sensex_15m_orb_2bar` (`1.06`, `+₹18.1k`).
   - Zero strategy entry/exit logic was modified.
