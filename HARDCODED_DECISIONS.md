@@ -50,7 +50,7 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - Downgraded from `[P1 HIGH]` to `[P2 MED]` based on 5yr `PF 1.07`.
 - **Alert-priority re-tiering + `[P3 LOW]` phone-alert mute + `G1+G2+G3` cross-strategy badge (`paper_trade.py`)**
   - `[P3 LOW]` engines (weak/negative real-opt edges + shadow watches) **log silently to `trades.csv` ONLY** (`notify()` skipped).
-  - **Market-wide `G1+G2+G3` badge (`< 12:30 IST`, `gap_aligned >= -0.15%`, `prev_day_range < 1.15%`)** added to every `MarketLabEngine` alert (`11/13` strategies improved without re-tuning, e.g. `sensex_15m_order_block` `PF 1.34 -> 2.90`, `sensex_5m_pivot_r1` `1.01 -> 1.64`, `nifty_15m_or_low_sweep` `1.15 -> 1.56`, `nifty_5m_pivot_r1` `1.04 -> 1.38`).
+  - **Market-wide `G1+G2+G3` badge + top-of-alert lock-screen tag (`paper_trade.py`):** Every `ENTRY` puts **`⭐ [IMPORTANT · G3 PASS]`** (for `g3_pass=True` or `*_g3` engines) or **`⚠️ [SKIP? · G3 FAIL]`** (for `g3_pass=False`) right at the **start of the title and line 1 of the body** so conviction is readable in 0.5 seconds without scrolling.
   - **Conditional `[P1 HIGH]` promotion:** `nifty_5m_pivot_r1` and `nifty_15m_or_low_sweep` fire live phone alerts **ONLY when `g3_pass=True`** (stay muted to CSV otherwise).
   - **Bonus `COILED SPRING` badge (`prevR / RV5 < 1.0x`)** added to `MarketLabEngine` alerts (`NIFTY PF 1.42`, `SENSEX PF 1.62` combined; `SENSEX noise_area PF 1.95`).
   - **`MCX` `NOISE1H` `G1+G2+G3` badge (`hr < 18, gap >= -0.15%, prevR < 1.2×R14`, flag-only):** `GOLDM 2026` `PF 0.98 -> 1.29`, `SILVERM 2026` `PF 1.37 -> 1.56` (`G3` alone `1.62`).

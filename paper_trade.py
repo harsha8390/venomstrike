@@ -456,7 +456,14 @@ def log_trade(row: dict) -> None:
             pass
 
         prio_tag, prio_line = _strategy_priority(strat)
-        lines = [
+        g3_val = row.get("g3_pass")
+        if g3_val is True or strat.endswith("_g3"):
+            top_line = "⭐ IMPORTANT · G3 PASS — HIGH CONVICTION"
+        elif g3_val is False:
+            top_line = "⚠️ SKIP? · G3 FAIL — LOW CONVICTION"
+        else:
+            top_line = ""
+        lines = ([top_line] if top_line else []) + [
             f"{icon} BUY {side}  |  {sym}",
             prio_line,
             _strategy_style(strat),
@@ -524,6 +531,12 @@ def log_trade(row: dict) -> None:
         print(f"[MUTED P3] [{act}] {sym} ({strat}) — logged to CSV only")
         return
     subj_prefix = f"{prio_tag} " if act == "ENTRY" else ""
+    if act == "ENTRY":
+        g3_val = row.get("g3_pass")
+        if g3_val is True or strat.endswith("_g3"):
+            subj_prefix = f"⭐ [IMPORTANT · G3 PASS] {prio_tag} "
+        elif g3_val is False:
+            subj_prefix = f"⚠️ [SKIP? · G3 FAIL] {prio_tag} "
     notify(f"{subj_prefix}[{act}] {sym} ({strat})", "\n".join(lines))
 
 
