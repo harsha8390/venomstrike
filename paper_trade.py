@@ -26,6 +26,7 @@ _VRP_LINE = ""
 _VIX_15M_CHG: Optional[float] = None
 _OR45_LINES: dict[str, str] = {}
 _OR45_DIR: dict[str, str] = {}
+_MUTED_TRADES: set[tuple[str, str]] = set()
 
 
 def compute_or45_dir(bars: list[tuple], today: dt.date) -> str:
@@ -528,19 +529,25 @@ def log_trade(row: dict) -> None:
         ]
         lines = [x for x in lines if x != "" or lines.count("") <= 2]
     prio_tag, prio_line = _strategy_priority(strat)
-    # Conditional G1+G2+G3 promotion for proven NIFTY strategies (silent CSV-only when G3 fails)
+    # Conditional G1+G2+G3 promotion for proven NIFTY strategies
     if strat in ("nifty_5m_pivot_r1", "nifty_15m_or_low_sweep") and row.get("g3_pass") is True:
         prio_tag = "[P1 HIGH]"
-    if prio_tag == "[P3 LOW]":
-        print(f"[MUTED P3] [{act}] {sym} ({strat}) — logged to CSV only")
-        return
-    subj_prefix = f"{prio_tag} " if act == "ENTRY" else ""
+    g3_val = row.get("g3_pass")
+    is_g3_pass = (g3_val is True) or strat.endswith("_g3")
+    trade_key = (strat, row.get("symbol", ""))
     if act == "ENTRY":
-        g3_val = row.get("g3_pass")
-        if g3_val is True or strat.endswith("_g3"):
-            subj_prefix = f"⭐ [IMPORTANT · G3 PASS] {prio_tag} "
-        elif g3_val is False:
-            subj_prefix = f"⚠️ [SKIP? · G3 FAIL] {prio_tag} "
+        if not is_g3_pass:
+            _MUTED_TRADES.add(trade_key)
+            print(f"[MUTED NON-G3] [{act}] {sym} ({strat}) — logged to CSV only")
+            return
+        _MUTED_TRADES.discard(trade_key)
+        subj_prefix = f"⭐ [IMPORTANT · G3 PASS] {prio_tag} "
+    else:
+        if trade_key in _MUTED_TRADES or not (is_g3_pass or prio_tag != "[P3 LOW]"):
+            _MUTED_TRADES.discard(trade_key)
+            print(f"[MUTED NON-G3] [{act}] {sym} ({strat}) — logged to CSV only")
+            return
+        subj_prefix = ""
     notify(f"{subj_prefix}[{act}] {sym} ({strat})", "\n".join(lines))
 
 
