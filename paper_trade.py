@@ -1655,13 +1655,27 @@ class NoiseAreaStepEngine:
             pct = ml_p * 100.0
             band = "SKIP?" if pct < 28 else ("1x" if pct < 33 else ("2x" if pct < 38 else ("3x" if pct < 43 else "4x")))
             ml_note = f" | 🤖 ML Prob: {pct:.1f}% (info: {band}; trade 1 lot)"
-        print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | SL={sl:.1f} R={r:.1f} (sigma={sig*100:.2f}%){ml_note}{eod_warn}{wed_warn}")
+        dte0_note = ""
+        if self.sym_prefix == "NIFTY":
+            con0 = resolve_contract(contracts, ts.date(), c, opt, step=self.step, strike_offset=-1, roll_0dte=False)
+            if con0 and str(con0.get("expiry")) == ts.date().isoformat():
+                try:
+                    l0, b0, a0 = fetch_quote(token, con0["instrument_key"])
+                    ref0 = a0 if a0 > 0 else l0
+                    dte0_note = (
+                        f"\n⚡ 0DTE ITM-1 (PF 1.36, STEP_LOCK — NOT +100%/-50%): "
+                        f"{self.sym_prefix} {con0['expiry']} {int(con0['strike_price'])} {opt} | "
+                        f"Ask {a0:.1f} (LTP {l0:.1f} / Bid {b0:.1f}) | 1-lot ~₹{ref0 * self.lot_size:,.0f}"
+                    )
+                except Exception:
+                    pass
+        print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | SL={sl:.1f} R={r:.1f} (sigma={sig*100:.2f}%){ml_note}{eod_warn}{wed_warn}{dte0_note}")
         log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                    "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                    "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
                    "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}",
                    "spot_tp1": f"{tp1:.1f} (BE@1R) | EOD 15:15" if self.be_only_eod else f"{tp1:.1f} (BE@1R) | {tp2:.1f} (+1R@2R)",
-                   "wick_note": f"{_wick_check_note(o, h, l, c, d == 'long')}{ml_note}{eod_warn}{wed_warn}"})
+                   "wick_note": f"{_wick_check_note(o, h, l, c, d == 'long')}{ml_note}{eod_warn}{wed_warn}{dte0_note}"})
 
 
 def compute_vix_q25(token: str) -> tuple[Optional[float], Optional[float]]:
