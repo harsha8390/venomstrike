@@ -513,7 +513,10 @@ def log_trade(row: dict) -> None:
             f"📝 Strategy: {strat}",
         ]
         lines = [x for x in lines if x != "" or lines.count("") <= 2]
-    prio_tag = _strategy_priority(strat)[0]
+    prio_tag, prio_line = _strategy_priority(strat)
+    # Conditional G1+G2+G3 promotion for proven NIFTY strategies (silent CSV-only when G3 fails)
+    if strat in ("nifty_5m_pivot_r1", "nifty_15m_or_low_sweep") and row.get("g3_pass") is True:
+        prio_tag = "[P1 HIGH]"
     if prio_tag == "[P3 LOW]":
         print(f"[MUTED P3] [{act}] {sym} ({strat}) — logged to CSV only")
         return
@@ -840,6 +843,8 @@ class MarketLabEngine:
         # Daily / CPR / NR7 state
         self.cur_day: Optional[dt.date] = None
         self.day_o = self.day_h = self.day_l = self.day_c = None
+        self.prev_day_c: Optional[float] = None
+        self.prev_rng_pct: Optional[float] = None
         self.daily_ranges: list[float] = []
         self.is_nr7 = False
         self.cpr_top: Optional[float] = None
@@ -878,6 +883,8 @@ class MarketLabEngine:
         if self.day_h is not None and self.day_l is not None and self.day_c is not None:
             rng = self.day_h - self.day_l
             self.daily_ranges.append(rng)
+            self.prev_day_c = self.day_c
+            self.prev_rng_pct = (rng / self.day_o * 100.0) if (self.day_o and self.day_o > 0) else None
             if len(self.daily_ranges) >= 7:
                 self.is_nr7 = rng <= min(self.daily_ranges[-7:])
             self.pdh, self.pdl = self.day_h, self.day_l
@@ -1232,12 +1239,27 @@ class MarketLabEngine:
                         "ent": c, "sl": sl, "tp": tp_spot, "r": r, "ext": h if direction == "long" else l,
                         "be_hit": False, "entry_ltp": ltp, "entry_ask": ask}
             self.traded_today = True
-            print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} SL={sl:.1f} ({tp_desc})")
+            g1_ok = ts.time() < dt.time(12, 30)
+            gp = ((self.day_o - self.prev_day_c) / self.prev_day_c * 100.0) if (self.day_o and self.prev_day_c and self.prev_day_c > 0) else 0.0
+            gap_al = gp if direction == "long" else -gp
+            g2_ok = gap_al >= -0.15
+            g3_ok = (self.prev_rng_pct is not None and self.prev_rng_pct < 1.15)
+            g3_pass = bool(g1_ok and g2_ok and g3_ok)
+            if g3_pass:
+                g3_note = f"🟢 G3 PASS (<12:30, gap {gap_al:+.2f}%, prevR {self.prev_rng_pct:.2f}%)"
+            else:
+                fails = []
+                if not g1_ok: fails.append(">=12:30")
+                if not g2_ok: fails.append(f"gap {gap_al:+.2f}%")
+                if not g3_ok: fails.append(f"prevR {self.prev_rng_pct:.2f}%" if self.prev_rng_pct is not None else "prevR N/A")
+                g3_note = f"⚠️ G3 FAIL ({', '.join(fails)})"
+            print(f"[PAPER ENTRY] {ts} {self.tag} BUY {sym} @ Spot={c:.1f} | LTP={ltp} Ask={ask} SL={sl:.1f} ({tp_desc}) | {g3_note}")
             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                        "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "signal",
                        "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}", "spot_tp1": tp_desc,
-                       "wick_note": _wick_check_note(o, h, l, c, direction == "long")})
+                       "g3_pass": g3_pass,
+                       "wick_note": f"{_wick_check_note(o, h, l, c, direction == 'long')} | {g3_note}"})
 
 
 class SensexFutEmaVwapEngine:

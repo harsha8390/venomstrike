@@ -48,8 +48,10 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - *5yr SENSEX spot-TWAP proxy (`2022-01-03 -> 2026-12-22`, cost `6.0 pts`):* `wick_only` `n=663, WR 37.6%, PF 0.98 (-880.8 pts, DD 4,344.7)` vs **`close_and_color` `n=366, WR 41.5%, PF 1.07 (+1,734.1 pts, DD 1,728.2)`** — cut Max DD by **60%** and turned a net loser positive.
   - Passes `spot_ref` (`SENSEX` spot) instead of futures price to `resolve_contract()` so strike selection isn't shifted OTM by the futures basis.
   - Downgraded from `[P1 HIGH]` to `[P2 MED]` based on 5yr `PF 1.07`.
-- **Alert-priority re-tiering + `[P3 LOW]` phone-alert mute (`paper_trade.py`)**
-  - `[P3 LOW]` engines (weak/negative real-opt edges + shadow watches) now **log silently to `trades.csv` ONLY** (`notify()` skipped) to eliminate alert pollution from losing engines like `nifty_15m_bb_squeeze`.
+- **Alert-priority re-tiering + `[P3 LOW]` phone-alert mute + `G1+G2+G3` cross-strategy badge (`paper_trade.py`)**
+  - `[P3 LOW]` engines (weak/negative real-opt edges + shadow watches) **log silently to `trades.csv` ONLY** (`notify()` skipped).
+  - **Market-wide `G1+G2+G3` badge (`< 12:30 IST`, `gap_aligned >= -0.15%`, `prev_day_range < 1.15%`)** added to every `MarketLabEngine` alert (`11/13` strategies improved without re-tuning, e.g. `sensex_15m_order_block` `PF 1.34 -> 2.90`, `sensex_5m_pivot_r1` `1.01 -> 1.64`, `nifty_15m_or_low_sweep` `1.15 -> 1.56`, `nifty_5m_pivot_r1` `1.04 -> 1.38`).
+  - **Conditional `[P1 HIGH]` promotion:** `nifty_5m_pivot_r1` and `nifty_15m_or_low_sweep` fire live phone alerts **ONLY when `g3_pass=True`** (stay muted to CSV otherwise).
 - **`AnalystReclaimWatchEngine` (`nifty_/sensex_/banknifty_analyst_reclaim_watch`, `[P3 LOW]` CSV-only shadow watch)**
   - Models the analyst's `09:25–09:50` opening dip-and-reclaim (`PrevC` reclaim after red/green `09:15` bar) + `+15%` option TP + **`10:30` exit** + **HARD clamped `[0.10%, 0.35%]` safety SL** (NEVER `NO SL`). Collected silently in `trades.csv` until live behavior matches or is rejected.
   - *Real 1m `ITM-1` (2022–26):* did **not** generalize mechanically (`NIFTY A1 PF 0.79–0.91`, `BANKNIFTY 20/20 red PF 0.63–0.97`). Kept strictly shadow-only.
