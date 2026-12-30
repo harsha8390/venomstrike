@@ -27,6 +27,34 @@ _VIX_15M_CHG: Optional[float] = None
 _OR45_LINES: dict[str, str] = {}
 _OR45_DIR: dict[str, str] = {}
 _MUTED_TRADES: set[tuple[str, str]] = set()
+_SP500_PREV_RET: Optional[float] = None
+
+
+def _fetch_sp500_prev_ret() -> Optional[float]:
+    """Fetch previous completed US session S&P 500 (^GSPC) close-to-close % return (causal)."""
+    try:
+        req = urllib.request.Request(
+            "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=10d&interval=1d",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            res = json.loads(r.read())["chart"]["result"][0]
+        closes = [float(c) for c in res["indicators"]["quote"][0]["close"] if c is not None]
+        if len(closes) >= 2 and closes[-2] > 0:
+            return (closes[-1] - closes[-2]) / closes[-2] * 100.0
+    except Exception:
+        pass
+    return None
+
+
+def _sp500_badge(side: str) -> str:
+    """Flag-only overnight S&P 500 badge (5yr NIFTY NA_G3: Counter PF 2.10 vs Aligned PF 0.99; BNF GF: Counter PF 4.22)."""
+    if _SP500_PREV_RET is None:
+        return ""
+    sp_al = _SP500_PREV_RET if side == "CE" else -_SP500_PREV_RET
+    if sp_al <= 0:
+        return f"🇺🇸 S&P COUNTER (US {_SP500_PREV_RET:+.2f}% — A+ domestic flow!)"
+    return f"🇺🇸 S&P ALIGNED (US {_SP500_PREV_RET:+.2f}% — consensus)"
 
 
 def compute_or45_dir(bars: list[tuple], today: dt.date) -> str:
@@ -315,7 +343,7 @@ STRATEGY_EDGE = {
     "banknifty_5m_noise_area_g3": "📊 Unseen OOS (24-26, 5m G1+G2+G3, ITM-1, R=0.20%): N=108 | WR 37.0% | PF 1.30 (+₹30k, DD ₹27k) — STEP_LOCK (3/3 idx proven).",
     "banknifty_5m_or10_g3": "📊 Unseen OOS (24-26, OR10 <09:45 + G2+G3, ITM-1, R=0.25%): N=94 | WR 42.6% | PF 1.22 (+₹22k, DD ₹29k) — STEP_LOCK (3/3 idx proven).",
     "banknifty_5m_round500_bounce": "⚠️ BNF-ONLY (24-26, prevR>=1.15%, 500-pt flush): N=116 | WR 53.4% | PF 1.29 (+₹55k, 3/3 green) — +15%/-15% opt SL (lost on NIFTY/SENSEX!).",
-    "banknifty_5m_gapfade_snap": "📊 BNF-ONLY (24-26, prevR>=1.15%, Gap>±0.05% + Fade±0.30% <=11:30): N=84 | WR 69.0% | PF 3.01 (+₹77k, DD ₹3.5k, 3/3 green!) — +10%/-10% opt SL, 30m exit (0% BTST).",
+    "banknifty_5m_gapfade_snap": "📊 BNF-ONLY (24-26, prevR>=1.00×RV14, Gap>±0.05% + Fade±0.30% <=11:30): N=89 | WR 69.7% | PF 3.75 (+₹80.9k, 24:4.29/25:3.30/26:4.10!) — +10%/-10% opt SL, 30m exit (0% BTST).",
     "nifty_5m_open_drive_g3": "📊 5yr Real-Opt (22-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=69 | WR 52.2% | PF 1.34 (+₹17.8k, DD ₹9.5k, 4/5 green; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
     "sensex_5m_open_drive_g3": "📊 Real-Opt (25-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=42 | WR 50.0% | PF 1.35 (+₹11.0k, DD ₹14.9k; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
     "banknifty_5m_open_drive_g3": "📊 Real-Opt (24-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=43 | WR 46.5% | PF 1.35 (+₹11.1k, DD ₹8.0k; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
@@ -477,10 +505,12 @@ def log_trade(row: dict) -> None:
             top_line = "⚠️ SKIP? · G3 FAIL — LOW CONVICTION"
         else:
             top_line = ""
+        sp_line = _sp500_badge(side)
         lines = ([top_line] if top_line else []) + [
             f"{icon} BUY {side}  |  {sym}",
             prio_line,
             _strategy_style(strat),
+        ] + ([sp_line] if sp_line else []) + [
             "",
             f"💵 Opt Ask: {ask_f}   (LTP: {ltp_f} | Bid/Ask: {bid_f}/{ask_f})",
             f"📦 Size: {lots or '1 lot'}",
@@ -2154,6 +2184,7 @@ class GapUpDipCeEngine:
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
         self.day_l: Optional[float] = None
+        self.hist_rng_pct: list[float] = []
         self.traded_today = False
         self.pos: Optional[dict] = None
 
@@ -2161,7 +2192,11 @@ class GapUpDipCeEngine:
         if self.last_close is not None and self.last_close > 0:
             self.prev_close = self.last_close
         if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
-            self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
+            r_p = (self.day_h - self.day_l) / self.day_o * 100.0
+            self.prev_rng_pct = r_p
+            self.hist_rng_pct.append(r_p)
+            if len(self.hist_rng_pct) > 14:
+                self.hist_rng_pct = self.hist_rng_pct[-14:]
         self.cur_day = None
         self.day_o = None
         self.day_h = None
@@ -2178,7 +2213,11 @@ class GapUpDipCeEngine:
             if self.last_close is not None and self.last_close > 0:
                 self.prev_close = self.last_close
             if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
-                self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
+                r_p = (self.day_h - self.day_l) / self.day_o * 100.0
+                self.prev_rng_pct = r_p
+                self.hist_rng_pct.append(r_p)
+                if len(self.hist_rng_pct) > 14:
+                    self.hist_rng_pct = self.hist_rng_pct[-14:]
             self.cur_day = d_cur
             self.day_o, self.day_h, self.day_l = o, h, l
             self.traded_today = False
@@ -2219,7 +2258,14 @@ class GapUpDipCeEngine:
             return
         if self.prev_close is None or self.prev_close <= 0 or self.day_o is None or self.day_o <= 0:
             return
-        if self.prev_rng_pct is None or self.prev_rng_pct < self.prev_rng_min_pct:
+        if self.prev_rng_pct is None:
+            return
+        if len(self.hist_rng_pct) >= 5:
+            # Exclude today's not-yet-appended range; RV14 is mean of prior completed days
+            rv14 = sum(self.hist_rng_pct) / len(self.hist_rng_pct)
+            if rv14 <= 0 or self.prev_rng_pct < 1.00 * rv14:
+                return
+        elif self.prev_rng_pct < self.prev_rng_min_pct:
             return
         gap_pct = (self.day_o - self.prev_close) / self.prev_close * 100.0
         opt: Optional[str] = None
@@ -2299,6 +2345,7 @@ class OpenDriveG3Engine:
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
         self.day_l: Optional[float] = None
+        self.hist_rng_pct: list[float] = []
         self.traded_today = False
         self.pos: Optional[dict] = None
 
@@ -2306,7 +2353,11 @@ class OpenDriveG3Engine:
         if self.last_close is not None and self.last_close > 0:
             self.prev_close = self.last_close
         if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
-            self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
+            r_p = (self.day_h - self.day_l) / self.day_o * 100.0
+            self.prev_rng_pct = r_p
+            self.hist_rng_pct.append(r_p)
+            if len(self.hist_rng_pct) > 14:
+                self.hist_rng_pct = self.hist_rng_pct[-14:]
         self.cur_day = None
         self.day_o = None
         self.day_h = None
@@ -2323,7 +2374,11 @@ class OpenDriveG3Engine:
             if self.last_close is not None and self.last_close > 0:
                 self.prev_close = self.last_close
             if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
-                self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
+                r_p = (self.day_h - self.day_l) / self.day_o * 100.0
+                self.prev_rng_pct = r_p
+                self.hist_rng_pct.append(r_p)
+                if len(self.hist_rng_pct) > 14:
+                    self.hist_rng_pct = self.hist_rng_pct[-14:]
             self.cur_day = d_cur
             self.day_o, self.day_h, self.day_l = o, h, l
             self.traded_today = False
@@ -2672,6 +2727,9 @@ def main():
     od_bnf = OpenDriveG3Engine("banknifty_5m_open_drive_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY")
     ifvg_nifty = IfvgG3Engine("nifty_5m_ifvg_g3", step=50, lot_size=65, sym_prefix="NIFTY")
     ifvg_sensex = IfvgG3Engine("sensex_5m_ifvg_g3", step=100, lot_size=20, sym_prefix="SENSEX")
+    _SP500_PREV_RET = _fetch_sp500_prev_ret()
+    if _SP500_PREV_RET is not None:
+        print(f"Pre-market S&P 500 (^GSPC) prev close return: {_SP500_PREV_RET:+.2f}%")
     today = dt.date.today()
 
     def _warmup(engine, c_list, c_cons):

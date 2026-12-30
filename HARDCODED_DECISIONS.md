@@ -85,6 +85,9 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - **`OpenDriveG3Engine`: `gap_aligned >= -0.05%`:** pooled 3/3 indices (`2022–26`): Counter (`< -0.05%`) `n=95, WR 42.1%, PF 0.91 (-₹7,384)` vs **Flat+Aligned (`>= -0.05%`) `n=59, WR 62.7%, PF 2.31 (+₹47,237)`** (`NIFTY 1.61 / BNF 6.75 / SENSEX 2.25`, `4/5` years green!).
   - **`IfvgG3Engine`: `|gap| < 0.40%`:** `NIFTY` 5yr (`2022–26`): Flat `PF 1.38 (+₹31.4k, 5/5 green)`, Small `PF 1.32 (+₹29.9k, 4/5 green)` vs **Big (`>= 0.40%`) `PF 0.92 (-₹5.8k)`**.
   - *Left unfiltered:* `CLV` on `IFVG G3` (`1.18–1.28` flat noise over 5yr) and `|gap|` on `NoiseArea G3` (all 3 buckets green over 5yr: `1.43 / 1.16 / 1.38`).
+- **Adaptive `RV14` Upgrade + Flag-Only `S&P 500` Badge (`paper_trade.py`):**
+  - **`banknifty_5m_gapfade_snap`:** upgraded fixed `prevR >= 1.15%` → **adaptive `prevR >= 1.00 × RV14`** (fallback `1.15%` if `< 5` warmup days). `2024–26`: **`N=84 → 89` (+5 more trades!), `WR 69.0% → 69.7%`, `PF 3.01 → 3.75`, `+₹76.8k → +₹80.9k` (`24:4.29 / 25:3.30 / 26:4.10`)!**
+  - **Flag-only `🇺🇸 S&P 500` overnight cue (`_fetch_sp500_prev_ret()`, `_sp500_badge()`):** 0 trades blocked. `NIFTY NA_G3` (`2022–26`): Counter **`PF 2.10 (+₹138k)`** vs Aligned `PF 0.99 (-₹3.1k)`; `BNF GAPFADE`: Counter **`PF 4.22 (76.2% WR)`** vs Aligned `PF 2.70`.
 - **`nifty_5m_ifvg_g3` & `sensex_5m_ifvg_g3` (`paper_trade.py`, `[P1 HIGH]`, `0% BTST`):**
   - Rule: **`prevR < 1.15%`**, **`<= 12:25 IST`**, 3-bar `5m` FVG gap **`>= 0.05%`**, first closed `5m` bar closing completely through opposite edge (bullish FVG `c < bot` → `PE`; bearish FVG `c > top` → `CE`), `G2 OFF`, `ITM-1` (1 lot, `roll_0dte=True`), exit **`+20%` opt TP / `-15%` opt SL / `60m` time stop** (`0% BTST`).
   - Real 1m `ITM-1` option validation (after brokerage/STT/slippage):
