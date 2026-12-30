@@ -80,6 +80,7 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
     - `banknifty_5m_open_drive_g3` (`2024–26`): `N=43, WR 46.5%, PF 1.35 (+₹11,087, DD ₹8,031)`.
     - Contrast: `prevR >= 1.15%` lost `3/3` indices (`PF 0.67 / 0.78 / 0.81`).
   - Rejected `SENSEX BIG_GAP_FADE` (failed `NIFTY` `PF 0.77` & `BANKNIFTY` `9/9` red `PF 0.61–0.79`).
+  - **`nifty_5m_noise_area_g3` / `sensex_5m_noise_area_g3` window extended to `<= 14:30 IST` (`paper_trade.py`):** Pure mechanical `12:30–14:30` test (`2025-01 -> 2026-06`) stayed solidly positive (`NIFTY PF 1.32, +₹29.8k`; `SENSEX PF 1.27, +₹23.5k`). `IFVG G3` (`PF 0.69–0.85`) and `BNF GAPFADE` (`PF 0.62`) remain strictly morning-only (`<= 12:25` / `<= 11:30`).
 - **`nifty_5m_ifvg_g3` & `sensex_5m_ifvg_g3` (`paper_trade.py`, `[P1 HIGH]`, `0% BTST`):**
   - Rule: **`prevR < 1.15%`**, **`<= 12:25 IST`**, 3-bar `5m` FVG gap **`>= 0.05%`**, first closed `5m` bar closing completely through opposite edge (bullish FVG `c < bot` → `PE`; bearish FVG `c > top` → `CE`), `G2 OFF`, `ITM-1` (1 lot, `roll_0dte=True`), exit **`+20%` opt TP / `-15%` opt SL / `60m` time stop** (`0% BTST`).
   - Real 1m `ITM-1` option validation (after brokerage/STT/slippage):

@@ -1684,7 +1684,7 @@ class NoiseAreaStepEngine:
 
         if not live or self.traded_today or self.pos is not None or self.prev_close is None:
             return
-        max_bm = 745 if self.use_g3 else 840  # G1: < 12:30 IST when use_g3=True
+        max_bm = 870 if self.use_g3 else 840  # <= 14:30 IST (afternoon NA G3 PF 1.32 NIFTY / 1.27 SENSEX)
         if bm < 570 or bm > max_bm:
             return
         if self.use_g3 and self.hist_rng_pct and self.hist_rng_pct[-1] >= 1.15:  # G3: prev day < 1.15%
