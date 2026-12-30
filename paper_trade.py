@@ -2759,6 +2759,60 @@ class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
                 self.fvgs = self.fvgs[-10:]
 
 
+def _fmt_regime_and_notify(today: dt.date, od_nf: OpenDriveG3Engine, ifvg_nf: IfvgG3Engine,
+                           nf_contracts: list[dict], od_sx: OpenDriveG3Engine, ifvg_sx: IfvgG3Engine,
+                           od_bn: OpenDriveG3Engine, gf_bn: GapUpDipCeEngine,
+                           sp500_ret: Optional[float]) -> str:
+    """Send a one-shot 09:20 IST morning regime summary showing exact Upstox thresholds & ARMED/BLOCKED."""
+    def _od_line(lbl: str, od: OpenDriveG3Engine) -> tuple[str, str]:
+        pr = od.prev_rng_pct
+        base = od.hist_rng_pct[:-1]
+        if len(base) >= 5:
+            rv = sum(base) / len(base)
+            thr = rv * od.rv14_mult
+            thr_s = f"{thr:.2f}% (1.10×RV14 {rv:.2f}%)"
+        else:
+            thr = od.prev_rng_max_pct
+            thr_s = f"{thr:.2f}% (fallback)"
+        gap = ((od.day_o - od.prev_close) / od.prev_close * 100.0) if (od.day_o and od.prev_close) else None
+        g_s = f"{gap:+.2f}%" if gap is not None else "n/a"
+        pr_s = f"{pr:.2f}%" if pr is not None else "n/a"
+        od_ok = (pr is not None and pr < thr)
+        head = f"{lbl}: prevR {pr_s} | Gap {g_s} | OD_thr {thr_s}"
+        return head, ("✅" if od_ok else f"❌(prevR>={thr:.2f}%)")
+
+    def _ifvg_st(ifvg: IfvgG3Engine) -> str:
+        pr = ifvg.prev_rng_pct
+        gap = ((ifvg.day_o - ifvg.prev_close) / ifvg.prev_close * 100.0) if (ifvg.day_o and ifvg.prev_close) else None
+        if pr is None or pr >= ifvg.prev_rng_max_pct:
+            return f"❌(prevR {pr:.2f}%>=1.15%)" if pr is not None else "❌(no prevR)"
+        if gap is None or abs(gap) >= 0.40:
+            return f"❌(|gap| {abs(gap):.2f}%>=0.40%)" if gap is not None else "❌(no gap)"
+        return "✅"
+
+    is_nf_0dte = any(str(ct.get("expiry")) == today.isoformat() for ct in nf_contracts)
+    nf_h, nf_od = _od_line("NIFTY", od_nf)
+    sx_h, sx_od = _od_line("SENSEX", od_sx)
+    bn_h, bn_od = _od_line("BNF", od_bn)
+
+    bn_pr = gf_bn.prev_rng_pct
+    bn_base = getattr(gf_bn, "hist_rng_pct", [])[:-1]
+    bn_thr = (sum(bn_base) / len(bn_base)) if len(bn_base) >= 5 else 1.15
+    bn_gf = "✅" if (bn_pr is not None and bn_pr >= bn_thr) else f"❌(prevR<{bn_thr:.2f}%)"
+
+    sp_line = f"\n🇺🇸 S&P 500 prev night: {sp500_ret:+.2f}%" if sp500_ret is not None else ""
+    msg = (
+        f"{nf_h}\n  OD_G3:{nf_od} | IFVG:{_ifvg_st(ifvg_nf)} | 0DTE:{'YES' if is_nf_0dte else 'NO'}\n"
+        f"{sx_h}\n  OD_G3:{sx_od} | IFVG:{_ifvg_st(ifvg_sx)}\n"
+        f"{bn_h}\n  GAPFADE:{bn_gf} (thr {bn_thr:.2f}%) | OD_G3:{bn_od}"
+        f"{sp_line}"
+    )
+    title = f"[MORNING REGIME] {today.isoformat()} — Exact Upstox Gates"
+    print(f"\n{title}\n{msg}", flush=True)
+    notify(title, msg)
+    return msg
+
+
 def compute_vix_q25(token: str) -> tuple[Optional[float], Optional[float]]:
     """Return (latest_vix_close, causal_rolling_20d_q25) from completed 5m India VIX bars."""
     try:
@@ -2923,6 +2977,7 @@ def main():
     seen_sx = {ts for ts, *_ in sx_candles if ts.date() == today}
     seen_fn = {ts for ts, *_ in fn_candles if ts.date() == today}
     seen_bnf = {ts for ts, *_ in bnf_candles if ts.date() == today}
+    _regime_sent = False
     seen_sxf = {ts for ts, *_ in sx_fut_candles if ts.date() == today}
     for ts, o, h, l, c in candles:
         if ts.date() == today:
@@ -3042,6 +3097,14 @@ def main():
                     r500_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
                     gapdip_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
                     od_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
+            if not _regime_sent and od_nifty.day_o and od_sensex.day_o and od_bnf.day_o:
+                _regime_sent = True
+                try:
+                    _fmt_regime_and_notify(today, od_nifty, ifvg_nifty, contracts,
+                                           od_sensex, ifvg_sensex,
+                                           od_bnf, gapdip_bnf, _SP500_PREV_RET)
+                except Exception as _re:
+                    print(f"[regime_summary] error: {_re}")
             if sx_fut_key:
                 sx_spot_ref = sx_list[-1][4] if sx_list else None
                 sxf_list = fetch_5m_candles(token, sx_fut_key, days_back=2, include_vol=True)
