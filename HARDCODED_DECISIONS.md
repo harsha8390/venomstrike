@@ -103,6 +103,11 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
     - `ITM-1 (~0.65Δ ≈ 0.66Δ)` lost decisively to `ATM` on `0DTE` (`PF 1.67 vs 2.30, DD ₹10.1k vs ₹5.2k, R/D 3.11 vs 6.85, 4/5 vs 5/5 green`).
     - `2× Martingale reversal flip` on SL hit inflated WR (`55.6% → 63.5%`) while crushing PF (`2.30 → 1.97 ATM`, `1.67 → 1.34 ITM-1`), tripling Max DD (`₹5.2k → ₹14.8k ATM`, `₹10.1k → ₹23.7k ITM-1`) and Worst Day (`−₹2.2k → −₹6.5k`). Never add.
   - *Excluded:* `SENSEX` `0DTE` `STEP_LOCK` failed (`PF 0.50–0.92`, `2026: 0.00`). Keep `SENSEX` rolled to `ITM-1`.
+- **`AfternoonDriveG3Engine` (`nifty_5m_pm_drive_g3` & `sensex_5m_pm_drive_g3`, `[P2 MED]`, `13:30–14:45 IST`, `0% BTST`):**
+  - Rule: **`prevR < 1.15%`**, first closed `5m` bar in **`13:30–14:45 IST`** with `|c - o| / o >= 0.18%`, `CE` if green / `PE` if red, `ITM-1` (1 lot, `roll_0dte=True`), exit **`+20% / -15% / 60m` or `15:15 IST` EOD**.
+  - Real 1m `ITM-1` validation (after costs): `NIFTY (22–26)` `N=95 (~1.8/mo), WR 49.5%, PF 1.25, +₹18,956, DD ₹14,217, R/D 1.33, 4/5 green (MaxCL=8, 39.6% kept w/o top 3)`; `SENSEX (25–26)` `N=34 (~1.9/mo), WR 58.8%, PF 1.60, +₹13,502, DD ₹6,485, R/D 2.08 (MaxCL=4, 16.6% kept w/o top 3)`.
+  - Broad plateau `0.15%..0.25%` green `8/8` cells across both indices; graded `[P2 MED]` (not `[P1]`) due to small sample & outlier reliance pending live paper data.
+  - *Rejected afternoon ideas:* `A1_LUNCH_BOX_BRK` (`PF 0.70–0.87`), `A2_PM_IFVG` (`0.59–1.05`), `A4_PM_TREND_CONT` (`0.84–1.01`), `A5_PM_FADE` (`0.54–0.96`), `EXACT 14:00 WIDE` (failed `SENSEX PF 0.77`).
 - **`Or10G3Engine` (`nifty_5m_or10_g3` & `sensex_5m_or10_g3`, `[P1 HIGH]`, dedicated `< 09:45` morning engine)**
   - Rules: `09:15–09:20` range broken by closed `5m` bar in `09:25–09:40 IST` (same color as breakout), **`G2` (`gap_aligned >= -0.15%`) + `G3` (`prev_day_range < 1.15%`)**, **`R=0.25%`**, `ITM-1`, 1 lot max, `roll_0dte=True` (side-by-side `0DTE ITM-1` quote on `NIFTY` expiry). `NIFTY` uses `STEP_LOCK`; `SENSEX` uses `BE_ONLY_EOD` (w/ EOD warning).
   - *Real 1m `ITM-1` (3/3 indices passed!):* `NIFTY (2022–26)`: `n=347, PF 1.28 (+₹108.8k, DD ₹38.8k, 4/5 green)`; `SENSEX (2025–26)`: `n=118, PF 1.60 (+₹79.4k, DD ₹19.3k, 2/2 green)`; `BANKNIFTY (2024–26, unseen)`: `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)`.
