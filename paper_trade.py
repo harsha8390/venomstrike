@@ -2293,6 +2293,8 @@ class OpenDriveG3Engine:
         self.opt_sl_pct = opt_sl_pct
         self.max_hold_min = max_hold_min
         self.cur_day: Optional[dt.date] = None
+        self.prev_close: Optional[float] = None
+        self.last_close: Optional[float] = None
         self.prev_rng_pct: Optional[float] = None
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
@@ -2301,6 +2303,8 @@ class OpenDriveG3Engine:
         self.pos: Optional[dict] = None
 
     def new_day(self) -> None:
+        if self.last_close is not None and self.last_close > 0:
+            self.prev_close = self.last_close
         if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
             self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
         self.cur_day = None
@@ -2316,6 +2320,8 @@ class OpenDriveG3Engine:
         if self.cur_day != d_cur:
             if self.pos is not None and live:
                 self._close(ts, c, "eod_roll", token)
+            if self.last_close is not None and self.last_close > 0:
+                self.prev_close = self.last_close
             if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
                 self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
             self.cur_day = d_cur
@@ -2325,6 +2331,7 @@ class OpenDriveG3Engine:
         else:
             self.day_h = h if self.day_h is None else max(self.day_h, h)
             self.day_l = l if self.day_l is None else min(self.day_l, l)
+        self.last_close = c
 
         if self.pos is not None:
             p = self.pos
@@ -2358,7 +2365,13 @@ class OpenDriveG3Engine:
         chg_pct = (c - o) / o * 100.0
         if abs(chg_pct) < self.bar_pct:
             return
+        if self.prev_close is None or self.prev_close <= 0:
+            return
+        gp = (o - self.prev_close) / self.prev_close * 100.0
         opt = "CE" if chg_pct > 0 else "PE"
+        gap_al = gp if opt == "CE" else -gp
+        if gap_al < -0.05:  # All-years pooled: Counter PF 0.91 (-₹7.4k) vs Flat+Aligned PF 2.31 (+₹47.2k, 62.7% WR)
+            return
         con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if not con:
             return
@@ -2423,6 +2436,8 @@ class IfvgG3Engine:
         self.max_hold_min = max_hold_min
         self.max_entry_time = max_entry_time
         self.cur_day: Optional[dt.date] = None
+        self.prev_close: Optional[float] = None
+        self.last_close: Optional[float] = None
         self.prev_rng_pct: Optional[float] = None
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
@@ -2433,6 +2448,8 @@ class IfvgG3Engine:
         self.pos: Optional[dict] = None
 
     def new_day(self) -> None:
+        if self.last_close is not None and self.last_close > 0:
+            self.prev_close = self.last_close
         if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
             self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
         self.cur_day = None
@@ -2450,6 +2467,8 @@ class IfvgG3Engine:
         if self.cur_day != d_cur:
             if self.pos is not None and live:
                 self._close(ts, c, "eod_roll", token)
+            if self.last_close is not None and self.last_close > 0:
+                self.prev_close = self.last_close
             if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
                 self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
             self.cur_day = d_cur
@@ -2461,6 +2480,7 @@ class IfvgG3Engine:
         else:
             self.day_h = h if self.day_h is None else max(self.day_h, h)
             self.day_l = l if self.day_l is None else min(self.day_l, l)
+        self.last_close = c
 
         idx = len(self.bars_today)
         self.bars_today.append((ts, o, h, l, c))
@@ -2491,7 +2511,9 @@ class IfvgG3Engine:
             return
 
         if idx >= 2 and not self.traded_today and ts.time() <= self.max_entry_time:
-            if live and self.prev_rng_pct is not None and self.prev_rng_pct < self.prev_rng_max_pct:
+            gap_ok = (self.prev_close is not None and self.prev_close > 0 and self.day_o is not None
+                      and abs((self.day_o - self.prev_close) / self.prev_close * 100.0) < 0.40)  # 5yr: |gap|<0.40% PF 1.35 vs >=0.40% PF 0.92
+            if live and gap_ok and self.prev_rng_pct is not None and self.prev_rng_pct < self.prev_rng_max_pct:
                 for z in list(self.fvgs):
                     zdir, ztop, zbot, cidx = z
                     if idx <= cidx:
