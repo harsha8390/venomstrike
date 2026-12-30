@@ -2494,7 +2494,8 @@ class IfvgG3Engine:
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
                  gap_min_pct: float = 0.05, prev_rng_max_pct: float = 1.15,
                  opt_tp_pct: float = 0.20, opt_sl_pct: float = 0.15,
-                 max_hold_min: int = 60, max_entry_time: dt.time = dt.time(12, 25)):
+                 max_hold_min: int = 60, max_entry_time: dt.time = dt.time(12, 25),
+                 max_trades_per_day: int = 2):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -2505,6 +2506,7 @@ class IfvgG3Engine:
         self.opt_sl_pct = opt_sl_pct
         self.max_hold_min = max_hold_min
         self.max_entry_time = max_entry_time
+        self.max_trades_per_day = max_trades_per_day
         self.cur_day: Optional[dt.date] = None
         self.prev_close: Optional[float] = None
         self.last_close: Optional[float] = None
@@ -2514,7 +2516,7 @@ class IfvgG3Engine:
         self.day_l: Optional[float] = None
         self.bars_today: list[tuple] = []
         self.fvgs: list[tuple[int, float, float, int]] = []
-        self.traded_today = False
+        self.trades_today = 0
         self.pos: Optional[dict] = None
 
     def new_day(self) -> None:
@@ -2528,7 +2530,7 @@ class IfvgG3Engine:
         self.day_l = None
         self.bars_today = []
         self.fvgs = []
-        self.traded_today = False
+        self.trades_today = 0
         self.pos = None
 
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float,
@@ -2545,7 +2547,7 @@ class IfvgG3Engine:
             self.day_o, self.day_h, self.day_l = o, h, l
             self.bars_today = []
             self.fvgs = []
-            self.traded_today = False
+            self.trades_today = 0
             self.pos = None
         else:
             self.day_h = h if self.day_h is None else max(self.day_h, h)
@@ -2580,7 +2582,7 @@ class IfvgG3Engine:
                     self.pos = None
             return
 
-        if idx >= 2 and not self.traded_today and ts.time() <= self.max_entry_time:
+        if idx >= 2 and self.trades_today < self.max_trades_per_day and ts.time() <= self.max_entry_time:
             gap_ok = (self.prev_close is not None and self.prev_close > 0 and self.day_o is not None
                       and abs((self.day_o - self.prev_close) / self.prev_close * 100.0) < 0.40)  # 5yr: |gap|<0.40% PF 1.35 vs >=0.40% PF 0.92
             if live and gap_ok and self.prev_rng_pct is not None and self.prev_rng_pct < self.prev_rng_max_pct:
@@ -2602,7 +2604,7 @@ class IfvgG3Engine:
                             self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt,
                                         "dir": "long" if opt == "CE" else "short",
                                         "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask}
-                            self.traded_today = True
+                            self.trades_today += 1
                             tp_p, sl_p = int(self.opt_tp_pct * 100), int(self.opt_sl_pct * 100)
                             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
@@ -2657,7 +2659,8 @@ class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
     def __init__(self, tag: str = "nifty_0dte_ifvg_g3_step3", step: int = 50,
                  lot_size: int = 65, sym_prefix: str = "NIFTY"):
         super().__init__(tag=tag, step=step, lot_size=lot_size, sym_prefix=sym_prefix,
-                         opt_tp_pct=0.0, opt_sl_pct=0.30, max_hold_min=360)
+                         opt_tp_pct=0.0, opt_sl_pct=0.30, max_hold_min=360,
+                         max_trades_per_day=1)
 
     def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float,
                 live: bool, token: str, contracts: list[dict]) -> None:
@@ -2673,7 +2676,7 @@ class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
             self.day_o, self.day_h, self.day_l = o, h, l
             self.bars_today = []
             self.fvgs = []
-            self.traded_today = False
+            self.trades_today = 0
             self.pos = None
         else:
             self.day_h = h if self.day_h is None else max(self.day_h, h)
@@ -2711,7 +2714,7 @@ class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
             return
 
         is_0dte = any(str(ct.get("expiry")) == d_cur.isoformat() for ct in contracts)
-        if idx >= 2 and not self.traded_today and ts.time() <= self.max_entry_time and is_0dte:
+        if idx >= 2 and self.trades_today < self.max_trades_per_day and ts.time() <= self.max_entry_time and is_0dte:
             gap_ok = (self.prev_close is not None and self.prev_close > 0 and self.day_o is not None
                       and abs((self.day_o - self.prev_close) / self.prev_close * 100.0) < 0.40)
             if live and gap_ok and self.prev_rng_pct is not None and self.prev_rng_pct < self.prev_rng_max_pct:
@@ -2737,7 +2740,7 @@ class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
                                         "dir": "long" if opt == "CE" else "short",
                                         "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask,
                                         "sl_px": sl_px, "peak_pct": 0.0, "lock_pct": None}
-                            self.traded_today = True
+                            self.trades_today += 1
                             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                                        "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask,
