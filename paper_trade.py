@@ -348,6 +348,7 @@ STRATEGY_EDGE = {
     "sensex_5m_open_drive_g3": "📊 Real-Opt (25-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=42 | WR 50.0% | PF 1.35 (+₹11.0k, DD ₹14.9k; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
     "banknifty_5m_open_drive_g3": "📊 Real-Opt (24-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=43 | WR 46.5% | PF 1.35 (+₹11.1k, DD ₹8.0k; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
     "nifty_5m_ifvg_g3": "📊 5yr Real-Opt (22-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=420 (~7/mo) | WR 49.3% | PF 1.22 (+₹55.5k, DD ₹12.8k, 5/5 green! 75% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
+    "nifty_0dte_ifvg_g3_step3": "📊 5yr TRUE 0DTE Real-Opt (22-26, NIFTY expiry days ONLY, ATM, STEP3 +15@30/+35@60/+70@100, -30% SL, EOD): N=63 | WR 55.6% | PF 2.30 (+₹35.6k, DD ₹5.2k, Ret/DD 6.85, 5/5 green! 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 | 0% BTST).",
     "sensex_5m_ifvg_g3": "📊 Real-Opt (25-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=135 (~7.5/mo) | WR 51.1% | PF 1.46 (+₹38.4k, DD ₹8.6k, all yrs green! 65% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
     "nifty_15m_open_drive": "📊 Edge (2yr): 73.5% hit +0.5R | WR 53.0% | PF 1.16 — lock BE @ +0.5R!",
@@ -2625,6 +2626,125 @@ class IfvgG3Engine:
         self.pos = None
 
 
+class IfvgG3ZeroDteStep3Engine(IfvgG3Engine):
+    """NIFTY TRUE 0DTE expiry-day IFVG G3 using ATM strike + STEP3 trailing lock.
+
+    Verified across 2022-2026 (real 1m ATM options, 1 lot=65, 0% BTST, after costs):
+      - N=63 (~1/mo), WR 55.6%, PF 2.30, Net +₹35,615, DD ₹5,199, Ret/DD 6.85
+      - 5/5 green years: 2022:2.03 2023:2.46 2024:3.09 2025:1.66 2026:2.93
+      - Beat OTM-1 STEP3 (+₹18.3k, PF 2.21), ITM-1 ~0.65Δ (PF 1.67, DD ₹10.1k), and all split/lottery exits.
+      - Rules: expiry == today, prevR < 1.15%, |gap| < 0.40%, <=12:25 IST, 5m FVG gap >= 0.05%,
+               ATM (offset=0, roll_0dte=False), initial SL -30%, STEP3 locks:
+               peak +30% -> lock +15%, +60% -> +35%, +100% -> +70%, EOD exit 15:15 IST.
+    """
+
+    STEP3_LOCKS = ((0.30, 0.15), (0.60, 0.35), (1.00, 0.70))
+
+    def __init__(self, tag: str = "nifty_0dte_ifvg_g3_step3", step: int = 50,
+                 lot_size: int = 65, sym_prefix: str = "NIFTY"):
+        super().__init__(tag=tag, step=step, lot_size=lot_size, sym_prefix=sym_prefix,
+                         opt_tp_pct=0.0, opt_sl_pct=0.30, max_hold_min=360)
+
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float,
+                live: bool, token: str, contracts: list[dict]) -> None:
+        d_cur = ts.date()
+        if self.cur_day != d_cur:
+            if self.pos is not None and live:
+                self._close(ts, c, "eod_roll", token)
+            if self.last_close is not None and self.last_close > 0:
+                self.prev_close = self.last_close
+            if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
+                self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0
+            self.cur_day = d_cur
+            self.day_o, self.day_h, self.day_l = o, h, l
+            self.bars_today = []
+            self.fvgs = []
+            self.traded_today = False
+            self.pos = None
+        else:
+            self.day_h = h if self.day_h is None else max(self.day_h, h)
+            self.day_l = l if self.day_l is None else min(self.day_l, l)
+        self.last_close = c
+
+        idx = len(self.bars_today)
+        self.bars_today.append((ts, o, h, l, c))
+
+        if self.pos is not None:
+            p = self.pos
+            if live and p["entry_ask"] > 0:
+                ltp, bid, _ = fetch_quote(token, p["key"])
+                px = bid if bid > 0 else ltp
+                if px > 0:
+                    if px <= p["sl_px"]:
+                        lk = p.get("lock_pct")
+                        reason = f"step_lock_{int(lk*100)}pct" if lk is not None else "opt_sl_30pct"
+                        self._close(ts, c, reason, token, q=(ltp, bid, 0.0))
+                        return
+                    ret = (px - p["entry_ask"]) / p["entry_ask"]
+                    if ret > p["peak_pct"]:
+                        p["peak_pct"] = ret
+                        for trig, lk in self.STEP3_LOCKS:
+                            if p["peak_pct"] >= trig:
+                                new_sl = p["entry_ask"] * (1.0 + lk)
+                                if new_sl > p["sl_px"]:
+                                    p["sl_px"] = new_sl
+                                    p["lock_pct"] = lk
+            if ts.time() >= dt.time(15, 15):
+                if live:
+                    self._close(ts, c, "eod", token)
+                else:
+                    self.pos = None
+            return
+
+        is_0dte = any(str(ct.get("expiry")) == d_cur.isoformat() for ct in contracts)
+        if idx >= 2 and not self.traded_today and ts.time() <= self.max_entry_time and is_0dte:
+            gap_ok = (self.prev_close is not None and self.prev_close > 0 and self.day_o is not None
+                      and abs((self.day_o - self.prev_close) / self.prev_close * 100.0) < 0.40)
+            if live and gap_ok and self.prev_rng_pct is not None and self.prev_rng_pct < self.prev_rng_max_pct:
+                for z in list(self.fvgs):
+                    zdir, ztop, zbot, cidx = z
+                    if idx <= cidx:
+                        continue
+                    opt: Optional[str] = None
+                    if zdir == 1 and c < zbot:
+                        opt = "PE"
+                    elif zdir == -1 and c > ztop:
+                        opt = "CE"
+                    if opt is not None:
+                        con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=0, roll_0dte=False)
+                        self.fvgs.remove(z)
+                        if con and str(con.get("expiry")) == d_cur.isoformat():
+                            ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+                            if ask <= 2.0:
+                                continue
+                            sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} {opt}"
+                            sl_px = ask * (1.0 - self.opt_sl_pct)
+                            self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt,
+                                        "dir": "long" if opt == "CE" else "short",
+                                        "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask,
+                                        "sl_px": sl_px, "peak_pct": 0.0, "lock_pct": None}
+                            self.traded_today = True
+                            log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
+                                       "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                                       "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask,
+                                       "reason": f"0dte_ifvg_g3_{opt.lower()}",
+                                       "lots": f"1 ({self.lot_size} qty)",
+                                       "spot_sl": f"-30% init SL (~{sl_px:.1f})",
+                                       "spot_tp1": "STEP3: +15%@+30%, +35%@+60%, +70%@+100% | EOD 15:15",
+                                       "g3_pass": True,
+                                       "wick_note": f"⚡ TRUE 0DTE 5m IFVG G3 {opt} (ATM) | Inverted [{zbot:.1f}–{ztop:.1f}] | prevR {self.prev_rng_pct:.2f}% < 1.15% | STEP3 trail (0% BTST)"})
+                            break
+
+        if idx >= 2 and c > 0:
+            _, _, h0, l0, _ = self.bars_today[idx - 2]
+            if l > h0 and (l - h0) / c * 100.0 >= self.gap_min_pct:
+                self.fvgs.append((1, l, h0, idx))
+            elif h < l0 and (l0 - h) / c * 100.0 >= self.gap_min_pct:
+                self.fvgs.append((-1, l0, h, idx))
+            if len(self.fvgs) > 10:
+                self.fvgs = self.fvgs[-10:]
+
+
 def compute_vix_q25(token: str) -> tuple[Optional[float], Optional[float]]:
     """Return (latest_vix_close, causal_rolling_20d_q25) from completed 5m India VIX bars."""
     try:
@@ -2726,6 +2846,7 @@ def main():
     od_sensex = OpenDriveG3Engine("sensex_5m_open_drive_g3", step=100, lot_size=20, sym_prefix="SENSEX")
     od_bnf = OpenDriveG3Engine("banknifty_5m_open_drive_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY")
     ifvg_nifty = IfvgG3Engine("nifty_5m_ifvg_g3", step=50, lot_size=65, sym_prefix="NIFTY")
+    ifvg_nifty_0dte = IfvgG3ZeroDteStep3Engine("nifty_0dte_ifvg_g3_step3", step=50, lot_size=65, sym_prefix="NIFTY")
     ifvg_sensex = IfvgG3Engine("sensex_5m_ifvg_g3", step=100, lot_size=20, sym_prefix="SENSEX")
     _SP500_PREV_RET = _fetch_sp500_prev_ret()
     if _SP500_PREV_RET is not None:
@@ -2753,6 +2874,7 @@ def main():
     _warmup(od_sensex, sx_candles, sx_contracts)
     _warmup(od_bnf, bnf_candles, bnf_contracts)
     _warmup(ifvg_nifty, candles, contracts)
+    _warmup(ifvg_nifty_0dte, candles, contracts)
     _warmup(ifvg_sensex, sx_candles, sx_contracts)
     for me in ml_nifty_engines:
         _warmup(me, candles, contracts)
@@ -2874,6 +2996,7 @@ def main():
                     or10_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     od_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     ifvg_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                    ifvg_nifty_0dte.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:

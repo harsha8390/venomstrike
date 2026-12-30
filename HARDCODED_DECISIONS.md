@@ -94,6 +94,14 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
     - `nifty_5m_ifvg_g3` (`2022–26`): **`N=420 (~7.2/mo), WR 49.3%, PF 1.22 (+₹55,474, DD ₹12,804, Ret/DD 4.33 | 22:1.30 23:1.17 24:1.10 25:1.33 26:1.23)`** (`75%` kept without top 3 winners).
     - `sensex_5m_ifvg_g3` (`2025–26`): **`N=135 (~7.5/mo), WR 51.1%, PF 1.46 (+₹38,352, DD ₹8,582, Ret/DD 4.47 | 24:1.51 25:1.50 26:1.30)`** (`65%` kept without top 3 winners).
   - *Excluded:* `BANKNIFTY IFVG G3` (`PF 0.80, -₹13.8k`) and classic `5m FVG` retest (`12/12` red across all 3 indices).
+- **`nifty_0dte_ifvg_g3_step3` (`paper_trade.py`, `[P1 HIGH]`, `NIFTY` TRUE `0DTE` expiry days ONLY, `0% BTST`):**
+  - Rule: **`expiry == today`**, `prevR < 1.15%`, `|gap| < 0.40%`, `<= 12:25 IST`, `5m` FVG gap `>= 0.05%`, close-through inversion, max 1 trade/day, **`ATM` (`strike_offset=0, roll_0dte=False`)**, initial SL **`-30%`**, **`STEP3`** locks (**peak `+30% -> +15%`, `+60% -> +35%`, `+100% -> +70%`**), EOD exit `15:15 IST`.
+  - Real 1m `0DTE` validation (`2022–26`, 1 lot = `65`, after brokerage/STT/slippage): **`N=63 (~1/mo), WR 55.6%, PF 2.30 (+₹35,615, DD ₹5,199, Ret/DD 6.85 | 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 — 5/5 green!)`**.
+  - Multi-lot & split-exit test: straight **`all STEP3`** beat *every* split/lottery combo at `2L/3L/4L/5L` (`2L ATM PF 2.38 +₹73.8k DD ₹9.8k R/D 7.50`; `5L ATM PF 2.42 +₹188.2k DD ₹23.8k R/D 7.92`). Keep `1 lot` in paper trading first.
+  - Upstox Algoverse Trend Catcher ideas tested & **REJECTED**:
+    - `ITM-1 (~0.65Δ ≈ 0.66Δ)` lost decisively to `ATM` on `0DTE` (`PF 1.67 vs 2.30, DD ₹10.1k vs ₹5.2k, R/D 3.11 vs 6.85, 4/5 vs 5/5 green`).
+    - `2× Martingale reversal flip` on SL hit inflated WR (`55.6% → 63.5%`) while crushing PF (`2.30 → 1.97 ATM`, `1.67 → 1.34 ITM-1`), tripling Max DD (`₹5.2k → ₹14.8k ATM`, `₹10.1k → ₹23.7k ITM-1`) and Worst Day (`−₹2.2k → −₹6.5k`). Never add.
+  - *Excluded:* `SENSEX` `0DTE` `STEP_LOCK` failed (`PF 0.50–0.92`, `2026: 0.00`). Keep `SENSEX` rolled to `ITM-1`.
 - **`Or10G3Engine` (`nifty_5m_or10_g3` & `sensex_5m_or10_g3`, `[P1 HIGH]`, dedicated `< 09:45` morning engine)**
   - Rules: `09:15–09:20` range broken by closed `5m` bar in `09:25–09:40 IST` (same color as breakout), **`G2` (`gap_aligned >= -0.15%`) + `G3` (`prev_day_range < 1.15%`)**, **`R=0.25%`**, `ITM-1`, 1 lot max, `roll_0dte=True` (side-by-side `0DTE ITM-1` quote on `NIFTY` expiry). `NIFTY` uses `STEP_LOCK`; `SENSEX` uses `BE_ONLY_EOD` (w/ EOD warning).
   - *Real 1m `ITM-1` (3/3 indices passed!):* `NIFTY (2022–26)`: `n=347, PF 1.28 (+₹108.8k, DD ₹38.8k, 4/5 green)`; `SENSEX (2025–26)`: `n=118, PF 1.60 (+₹79.4k, DD ₹19.3k, 2/2 green)`; `BANKNIFTY (2024–26, unseen)`: `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)`.
