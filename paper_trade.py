@@ -349,7 +349,9 @@ STRATEGY_EDGE = {
     "banknifty_5m_open_drive_g3": "📊 Real-Opt (24-26, 09:20 |bar|>=0.30% + prevR<1.15%, ITM-1): N=43 | WR 46.5% | PF 1.35 (+₹11.1k, DD ₹8.0k; 3/3 idx PF 1.34–1.35!) — +20%/-15% opt SL, 45m exit (0% BTST).",
     "nifty_5m_ifvg_g3": "📊 5yr Real-Opt (22-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=420 (~7/mo) | WR 49.3% | PF 1.22 (+₹55.5k, DD ₹12.8k, 5/5 green! 75% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "nifty_5m_pm_drive_g3": "📊 5yr Real-Opt (22-26, 13:30-14:45 |bar|>=0.18% + prevR<1.15%, ITM-1): N=95 (~1.8/mo) | WR 49.5% | PF 1.25 (+₹19.0k, DD ₹14.2k, R/D 1.33, 4/5 green; MaxCL=8, 39.6% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
-    "sensex_5m_pm_drive_g3": "📊 Real-Opt (25-26, 13:30-14:45 |bar|>=0.18% + prevR<1.15%, ITM-1): N=34 (~1.9/mo) | WR 58.8% | PF 1.60 (+₹13.5k, DD ₹6.5k, R/D 2.08; MaxCL=4, 16.6% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
+    "sensex_5m_pm_drive_g3": "📊 Real-Opt (25-26, 13:30-14:45 |bar|>=0.18% + prevR<1.15%, ITM-1): N=34 (~1.9/mo), WR 58.8% | PF 1.60 (+₹13.5k, DD ₹6.5k, R/D 2.08; MaxCL=4, 16.6% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
+    "nifty_5m_prevc_bounce_wide": "📊 5yr Real-Opt (22-26, prevR>=1.00×RV14, |gap|>=0.10%, SW>=0.35%, cross prevC bounce, ATM): N=121 (~2.2/mo) | WR 54.5% | PF 1.32 (+₹21.6k, DD ₹10.2k, R/D 2.13, 5/5 green! 67% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
+    "sensex_5m_prevc_bounce_wide": "📊 Real-Opt (25-26, prevR>=1.00×RV14, |gap|>=0.10%, SW>=0.35%, cross prevC bounce, ATM): N=41 (~2.3/mo) | WR 56.1% | PF 2.74 (+₹27.0k, DD ₹4.7k, R/D 5.75, 3/3 green! 57% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
     "nifty_0dte_ifvg_g3_step3": "📊 5yr TRUE 0DTE Real-Opt (22-26, NIFTY expiry days ONLY, ATM, STEP3 +15@30/+35@60/+70@100, -30% SL, EOD): N=63 | WR 55.6% | PF 2.30 (+₹35.6k, DD ₹5.2k, Ret/DD 6.85, 5/5 green! 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 | 0% BTST).",
     "sensex_5m_ifvg_g3": "📊 Real-Opt (25-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=135 (~7.5/mo) | WR 51.1% | PF 1.46 (+₹38.4k, DD ₹8.6k, all yrs green! 65% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
@@ -397,6 +399,7 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "banknifty_5m_gapfade_snap",
         "open_drive_g3",
         "ifvg_g3",
+        "prevc_bounce_wide",
         "or10_g3",
         "nifty_1h_cpr_trail",
         "nifty_15m_nr7_orb",
@@ -2889,6 +2892,175 @@ class AfternoonDriveG3Engine:
         self.pos = None
 
 
+class PrevCBounceWideEngine:
+    """Wide-day (prevR >= 1.00×RV14) mean-reversion bounce when a >=0.35% swing crosses back through prevC.
+
+    [P1 HIGH] — 24/24 sensitivity grid GREEN across both indices (real 1m ATM options, 1 lot, 0% BTST, after costs):
+      - NIFTY  (2022-26): N=121 (~2.2/mo), WR 54.5%, PF 1.32, +₹21,618, DD ₹10,173, R/D 2.13, 5/5 green (22:1.12..26:2.53)
+      - SENSEX (2025-26): N=41  (~2.3/mo), WR 56.1%, PF 2.74, +₹27,024, DD ₹4,700,  R/D 5.75, 3/3 green (24:99, 25:1.90, 26:4.36)
+      - Zero overlap with G3 engines (runs strictly on WIDE >= RV14 digestion days).
+      - Strictly 1 trade/day (NIFTY T2 lost PF 0.92, -₹4.4k).
+    """
+
+    def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
+                 gap_min_pct: float = 0.10, swing_min_pct: float = 0.35,
+                 rv14_mult: float = 1.00, fallback_prev_rng_pct: float = 1.15,
+                 opt_tp_pct: float = 0.20, opt_sl_pct: float = 0.15,
+                 max_hold_min: int = 60, max_entry_time: dt.time = dt.time(14, 15)):
+        self.tag = tag
+        self.step = step
+        self.lot_size = lot_size
+        self.sym_prefix = sym_prefix
+        self.gap_min_pct = gap_min_pct
+        self.swing_min_pct = swing_min_pct
+        self.rv14_mult = rv14_mult
+        self.fallback_prev_rng_pct = fallback_prev_rng_pct
+        self.opt_tp_pct = opt_tp_pct
+        self.opt_sl_pct = opt_sl_pct
+        self.max_hold_min = max_hold_min
+        self.max_entry_time = max_entry_time
+        self.cur_day: Optional[dt.date] = None
+        self.prev_close: Optional[float] = None
+        self.last_close: Optional[float] = None
+        self.prev_rng_pct: Optional[float] = None
+        self.hist_rng_pct: list[float] = []
+        self.day_o: Optional[float] = None
+        self.day_h: Optional[float] = None
+        self.day_l: Optional[float] = None
+        self.prior_hi: Optional[float] = None
+        self.prior_lo: Optional[float] = None
+        self.bars_count = 0
+        self.traded_today = False
+        self.pos: Optional[dict] = None
+
+    def _roll_day(self) -> None:
+        if self.last_close is not None and self.last_close > 0:
+            self.prev_close = self.last_close
+        if self.day_o and self.day_h is not None and self.day_l is not None and self.day_o > 0:
+            rp = (self.day_h - self.day_l) / self.day_o * 100.0
+            self.prev_rng_pct = rp
+            self.hist_rng_pct.append(rp)
+            if len(self.hist_rng_pct) > 15:
+                self.hist_rng_pct = self.hist_rng_pct[-15:]
+        self.cur_day = None
+        self.day_o = None
+        self.day_h = None
+        self.day_l = None
+        self.prior_hi = None
+        self.prior_lo = None
+        self.bars_count = 0
+        self.traded_today = False
+        self.pos = None
+
+    def new_day(self) -> None:
+        self._roll_day()
+
+    def step_5m(self, ts: dt.datetime, o: float, h: float, l: float, c: float,
+                live: bool, token: str, contracts: list[dict]) -> None:
+        d_cur = ts.date()
+        if self.cur_day != d_cur:
+            if self.pos is not None and live:
+                self._close(ts, c, "eod_roll", token)
+            self._roll_day()
+            self.cur_day = d_cur
+            self.day_o, self.day_h, self.day_l = o, h, l
+        else:
+            self.day_h = h if self.day_h is None else max(self.day_h, h)
+            self.day_l = l if self.day_l is None else min(self.day_l, l)
+        self.last_close = c
+
+        idx = self.bars_count
+        prev_hi, prev_lo = self.prior_hi, self.prior_lo
+        self.prior_hi = h if self.prior_hi is None else max(self.prior_hi, h)
+        self.prior_lo = l if self.prior_lo is None else min(self.prior_lo, l)
+        self.bars_count += 1
+
+        if self.pos is not None:
+            p = self.pos
+            elapsed_min = (ts - p["entry_ts"]).total_seconds() / 60.0
+            if live and p["entry_ask"] > 0:
+                ltp, bid, _ = fetch_quote(token, p["key"])
+                px = bid if bid > 0 else ltp
+                if px > 0 and px <= p["entry_ask"] * (1.0 - self.opt_sl_pct):
+                    self._close(ts, c, f"opt_sl_{int(self.opt_sl_pct*100)}pct", token, q=(ltp, bid, 0.0))
+                    return
+                if px > 0 and px >= p["entry_ask"] * (1.0 + self.opt_tp_pct):
+                    self._close(ts, c, f"opt_tp_{int(self.opt_tp_pct*100)}pct", token, q=(ltp, bid, 0.0))
+                    return
+            if elapsed_min >= self.max_hold_min or ts.time() >= dt.time(15, 15):
+                if live:
+                    reason = "eod" if ts.time() >= dt.time(15, 15) else f"time_{self.max_hold_min}m"
+                    self._close(ts, c, reason, token)
+                else:
+                    self.pos = None
+            return
+
+        if not live or self.traded_today or idx < 6 or ts.time() > self.max_entry_time:
+            return
+        if self.prev_rng_pct is None or self.prev_close is None or self.prev_close <= 0 or not self.day_o:
+            return
+        base_rv = self.hist_rng_pct[:-1]
+        if len(base_rv) >= 5:
+            rv14 = sum(base_rv) / len(base_rv)
+            thr = rv14 * self.rv14_mult
+            thr_lbl = f"{thr:.2f}% ({self.rv14_mult:.2f}×RV14 {rv14:.2f}%)"
+        else:
+            thr = self.fallback_prev_rng_pct
+            thr_lbl = f"{thr:.2f}% (fallback)"
+        if self.prev_rng_pct < thr:
+            return
+        gp = (self.day_o - self.prev_close) / self.prev_close * 100.0
+        if abs(gp) < self.gap_min_pct:
+            return
+        # GapUp crosses below prevC -> CE bounce; GapDn crosses above prevC -> PE bounce
+        if gp > 0:
+            if not (c < self.prev_close) or prev_hi is None:
+                return
+            swing = (prev_hi - self.prev_close) / self.prev_close * 100.0
+            opt = "CE"
+        else:
+            if not (c > self.prev_close) or prev_lo is None:
+                return
+            swing = (self.prev_close - prev_lo) / self.prev_close * 100.0
+            opt = "PE"
+        if swing < self.swing_min_pct:
+            return
+        con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=0, roll_0dte=True)
+        if not con:
+            return
+        ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+        sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} {opt}"
+        self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt,
+                    "dir": "long" if opt == "CE" else "short",
+                    "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask}
+        self.traded_today = True
+        tp_p, sl_p = int(self.opt_tp_pct * 100), int(self.opt_sl_pct * 100)
+        log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
+                   "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                   "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "prevc_bounce_wide",
+                   "lots": f"1 ({self.lot_size} qty)",
+                   "spot_sl": f"-{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
+                   "spot_tp1": f"+{tp_p}% opt TP (~{ask*(1.0+self.opt_tp_pct):.1f}) | {self.max_hold_min}m / EOD 15:15",
+                   "g3_pass": True,
+                   "wick_note": f"🧲 WIDE-DAY prevC BOUNCE {opt} (ATM) | Gap {gp:+.2f}% | Swing {swing:.2f}% -> prevC {self.prev_close:.1f} | prevR {self.prev_rng_pct:.2f}% >= {thr_lbl} | 0% BTST"})
+
+    def _close(self, ts: dt.datetime, spot: float, reason: str, token: str,
+               q: Optional[tuple[float, float, float]] = None) -> None:
+        p = self.pos
+        if not p:
+            return
+        ltp, bid, ask = q if q is not None else fetch_quote(token, p["key"])
+        ex_px = bid if bid > 0 else ltp
+        pnl_r = (ex_px - p["entry_ask"]) * self.lot_size if (ex_px > 0 and p["entry_ask"] > 0) else 0.0
+        pnl_l = (ltp - p["entry_ltp"]) * self.lot_size if (ltp > 0 and p["entry_ltp"] > 0) else 0.0
+        log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                   "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                   "spot": spot, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ex_px, "reason": reason,
+                   "g3_pass": True,
+                   "pnl_ltp": round(pnl_l, 2), "pnl_realistic": round(pnl_r, 2)})
+        self.pos = None
+
+
 def _fmt_regime_and_notify(today: dt.date, od_nf: OpenDriveG3Engine, ifvg_nf: IfvgG3Engine,
                            nf_contracts: list[dict], od_sx: OpenDriveG3Engine, ifvg_sx: IfvgG3Engine,
                            od_bn: OpenDriveG3Engine, gf_bn: GapUpDipCeEngine,
@@ -3048,6 +3220,8 @@ def main():
     ifvg_sensex = IfvgG3Engine("sensex_5m_ifvg_g3", step=100, lot_size=20, sym_prefix="SENSEX")
     pm_nifty = AfternoonDriveG3Engine("nifty_5m_pm_drive_g3", step=50, lot_size=65, sym_prefix="NIFTY")
     pm_sensex = AfternoonDriveG3Engine("sensex_5m_pm_drive_g3", step=100, lot_size=20, sym_prefix="SENSEX")
+    pb_nifty = PrevCBounceWideEngine("nifty_5m_prevc_bounce_wide", step=50, lot_size=65, sym_prefix="NIFTY")
+    pb_sensex = PrevCBounceWideEngine("sensex_5m_prevc_bounce_wide", step=100, lot_size=20, sym_prefix="SENSEX")
     _SP500_PREV_RET = _fetch_sp500_prev_ret()
     if _SP500_PREV_RET is not None:
         print(f"Pre-market S&P 500 (^GSPC) prev close return: {_SP500_PREV_RET:+.2f}%")
@@ -3078,6 +3252,8 @@ def main():
     _warmup(ifvg_sensex, sx_candles, sx_contracts)
     _warmup(pm_nifty, candles, contracts)
     _warmup(pm_sensex, sx_candles, sx_contracts)
+    _warmup(pb_nifty, candles, contracts)
+    _warmup(pb_sensex, sx_candles, sx_contracts)
     for me in ml_nifty_engines:
         _warmup(me, candles, contracts)
     for me in ml_sensex_engines:
@@ -3201,6 +3377,7 @@ def main():
                     ifvg_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     ifvg_nifty_0dte.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     pm_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+                    pb_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
@@ -3216,6 +3393,7 @@ def main():
                     od_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     ifvg_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     pm_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+                    pb_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
