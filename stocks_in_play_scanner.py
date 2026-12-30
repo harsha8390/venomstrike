@@ -228,24 +228,28 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         vwaps.append(tp_vol / cv)
 
     k = len(bars) - 1
-    ts, o, h, l, c, _ = bars[-1]
+    ts, o, h, l, c, cur_vol = bars[-1]
     pc = bars[-2][4]
     vwap = vwaps[-1]
     p_vwap = vwaps[-2]
     avg_v = info["avg_cv"].get(k)
     rvol = (sum(b[5] for b in bars) / avg_v) if (avg_v and avg_v > 0) else 0.0
+    prev_vols = [b[5] for b in bars[max(0, k - 3):k]]
+    avg_prev3_v = (sum(prev_vols) / len(prev_vols)) if prev_vols else 0.0
+    vol_alive = (avg_prev3_v > 0 and cur_vol >= 0.50 * avg_prev3_v)
     mins = ts.hour * 60 + ts.minute
 
     hits = []
-    # 1. GapUp2% (ORB5 primary, ORB15 fallback, 09:20 - 10:30)
-    if k >= 1 and mins <= 630 and gap_pct >= 2.0 and c > or5_h and pc <= or5_h:
+    # 1. GapUp2% (ORB5 primary, ORB15 fallback, EARLY window 09:20 - 09:35 IST)
+    # 60d 56-stock check: 09:20-09:35 PF 1.92 (66.7% WR) vs 09:40-10:15 PF 0.15 (16.7% WR)
+    if k >= 1 and mins <= 575 and gap_pct >= 2.0 and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_ORB5_Long", "pf": "1.80 (2025: 2.18 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
-    elif or15_h is not None and k >= 3 and mins <= 630 and gap_pct >= 2.0 and c > or15_h and pc <= or15_h:
+            hits.append({"strat": "GapUp2%_ORB5_Long", "pf": "1.80 (25:2.18|26:1.53; early<=09:35 PF 1.92)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 575 and gap_pct >= 2.0 and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01:
         sl = 0.5 * (or15_h + or15_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (2025: 1.95 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (25:1.95|26:1.45; early<=09:35)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     # 2. GapDn2%_VWAP_Rev_Long (09:20 - 10:30)
     if k >= 1 and mins <= 630 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
@@ -253,15 +257,16 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "pf": "1.52 (2025: 1.71 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 3. RVOL3x (ORB5 primary, ORB15 fallback, 09:20 - 11:00)
-    if k >= 1 and mins <= 660 and rvol >= 3.0 and c > or5_h and pc <= or5_h and c > vwap:
+    # 3. RVOL3x (ORB5 primary, ORB15 fallback, <= 10:15 IST + ext <= 1.0% + vol_alive >= 0.5x prev 3 bars)
+    # 60d 56-stock check: ALL PF 1.44 -> EARLY+CLEAN PF 2.42 (55.6% WR, 85% profit in 36% trades); >10:15 PF 0.87
+    if k >= 1 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01 and c > vwap:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB5_Long", "pf": "1.27 (2025: 1.04 | 2026: 1.53)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
-    elif or15_h is not None and k >= 3 and mins <= 660 and rvol >= 3.0 and c > or15_h and pc <= or15_h and c > vwap:
+            hits.append({"strat": "RVOL3x_ORB5_Long", "pf": "1.27 (EARLY+CLEAN 60d PF 2.42, 55.6% WR)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01 and c > vwap:
         sl = 0.5 * (or15_h + or15_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB15_Long", "pf": "1.31 (2025: 1.06 | 2026: 1.57)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "RVOL3x_ORB15_Long", "pf": "1.31 (EARLY+CLEAN)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     return hits
 
