@@ -220,15 +220,39 @@ def run_donchian_replay(
     don_period: int,
     sl_mult: float = 1.5,
     skip_us: bool = False,
+    tight_step: bool = False,
+    max_prev_r14_mult: float | None = None,
+    no_btst: bool = False,
 ) -> tuple[dt.datetime, dict | None, float, tuple | None]:
     ema50 = atr1h = prev_c = None
     highs, lows = [], []
+    # Causal daily range history for G3 < max_prev_r14_mult * R14
+    cur_d = None
+    d_o = d_h = d_l = None
+    day_rngs: list[float] = []
     pos = None
     latest_event = None
     last_bar_ts = bars[-1][0]
     last_close = bars[-1][4]
 
     for hk, o, h, l, c in bars:
+        if hk.date() != cur_d:
+            if cur_d is not None and d_o and d_o > 0 and d_h is not None and d_l is not None:
+                day_rngs.append((d_h - d_l) / d_o * 100.0)
+                if len(day_rngs) > 15:
+                    day_rngs = day_rngs[-15:]
+            if no_btst and pos is not None:
+                is_l = pos["dir"] == "long"
+                pnl_pts = (o - pos["ent"]) if is_l else (pos["ent"] - o)
+                if hk == last_bar_ts:
+                    latest_event = ("EXIT", pos, o, pnl_pts, "eod_roll")
+                pos = None
+            cur_d = hk.date()
+            d_o, d_h, d_l = o, h, l
+        else:
+            d_h = h if d_h is None else max(d_h, h)
+            d_l = l if d_l is None else min(d_l, l)
+
         tr = (h - l) if prev_c is None else max(h - l, abs(h - prev_c), abs(l - prev_c))
         atr1h = tr if atr1h is None else ((1.0 / 14.0) * tr + (13.0 / 14.0) * atr1h)
         ema50 = c if ema50 is None else ((2.0 / 51.0) * c + (49.0 / 51.0) * ema50)
@@ -250,26 +274,49 @@ def run_donchian_replay(
             if (is_l and l <= pos["sl"]) or (not is_l and h >= pos["sl"]):
                 pnl_pts = (pos["sl"] - pos["ent"]) if is_l else (pos["ent"] - pos["sl"])
                 if hk == last_bar_ts:
-                    latest_event = ("EXIT", pos, pos["sl"], pnl_pts, "trail_sl")
+                    latest_event = ("EXIT", pos, pos["sl"], pnl_pts, "step_sl" if pos.get("peak_r", 0.0) >= 0.6 else "trail_sl")
                 pos = None; continue
-            tr_sl = (pos["ext"] - 2.5 * atr1h) if is_l else (pos["ext"] + 2.5 * atr1h)
-            pos["sl"] = max(pos["sl"], tr_sl) if is_l else min(pos["sl"], tr_sl)
             r_val = pos.get("r", 0.0)
-            if r_val > 0 and not pos.get("be_hit") and ((is_l and h >= pos["ent"] + r_val) or (not is_l and l <= pos["ent"] - r_val)):
-                pos["be_hit"] = True
-                pos["sl"] = max(pos["sl"], pos["ent"]) if is_l else min(pos["sl"], pos["ent"])
-                if hk == last_bar_ts and latest_event is None:
-                    latest_event = ("BE_LOCK", pos, c, r_val, "be_1r")
+            if tight_step and r_val > 0:
+                fav_r = ((h - pos["ent"]) if is_l else (pos["ent"] - l)) / r_val
+                if fav_r > pos.get("peak_r", 0.0):
+                    pos["peak_r"] = fav_r
+                    for trig, lk in ((0.6, 0.15), (1.2, 0.50), (2.0, 1.00)):
+                        if pos["peak_r"] >= trig:
+                            cand = pos["ent"] + (lk * r_val if is_l else -lk * r_val)
+                            if (is_l and cand > pos["sl"]) or (not is_l and cand < pos["sl"]):
+                                pos["sl"] = cand
+                                if hk == last_bar_ts and latest_event is None and not pos.get("be_hit") and lk >= 0.15:
+                                    pos["be_hit"] = True
+                                    latest_event = ("BE_LOCK", pos, c, lk * r_val, f"step_lock_{int(trig*10)}r")
+            else:
+                tr_sl = (pos["ext"] - 2.5 * atr1h) if is_l else (pos["ext"] + 2.5 * atr1h)
+                pos["sl"] = max(pos["sl"], tr_sl) if is_l else min(pos["sl"], tr_sl)
+                if r_val > 0 and not pos.get("be_hit") and ((is_l and h >= pos["ent"] + r_val) or (not is_l and l <= pos["ent"] - r_val)):
+                    pos["be_hit"] = True
+                    pos["sl"] = max(pos["sl"], pos["ent"]) if is_l else min(pos["sl"], pos["ent"])
+                    if hk == last_bar_ts and latest_event is None:
+                        latest_event = ("BE_LOCK", pos, c, r_val, "be_1r")
+            if no_btst and hk.hour >= 23:
+                pnl_pts = (c - pos["ent"]) if is_l else (pos["ent"] - c)
+                if hk == last_bar_ts:
+                    latest_event = ("EXIT", pos, c, pnl_pts, "eod")
+                pos = None
             continue
 
         if skip_us and hk.hour >= 18:
             continue
+        if max_prev_r14_mult is not None and len(day_rngs) >= 6:
+            prev_r = day_rngs[-1]
+            r14 = sum(day_rngs[:-1]) / len(day_rngs[:-1])
+            if r14 > 0 and prev_r >= max_prev_r14_mult * r14:
+                continue
         if c > don_hi and c > ema50:
-            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "ext": h, "ts": hk}
+            pos = {"dir": "long", "opt": "CE", "ent": c, "sl": c - sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "peak_r": 0.0, "ext": h, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakout")
         elif c < don_lo and c < ema50:
-            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "ext": l, "ts": hk}
+            pos = {"dir": "short", "opt": "PE", "ent": c, "sl": c + sl_mult * atr1h, "r": sl_mult * atr1h, "be_hit": False, "peak_r": 0.0, "ext": l, "ts": hk}
             if hk == last_bar_ts:
                 latest_event = ("ENTRY", pos, c, 0.0, f"donchian{don_period}_breakdown")
 
@@ -618,7 +665,13 @@ def _build_conviction_notes(
 
 
 def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | None, float, tuple | None]:
-    """Zarattini (2024) PAPER_MAXMIN 14d Noise Area 1H breakout with STEP_LOCK (MCX 09:00-23:00 IST)."""
+    """Zarattini (2024) 14d Noise Area 1H breakout — upgraded NO-BTST high-WR rule.
+
+    2yr 1H GC=F/SI=F (net 0.06% MCX cost, 6/6 metal-years GREEN):
+      - Rule: 10 <= hr < 16 IST, G3 prevR < 1.0x R14, R = max(0.45%, 0.45% * R14_pct), TP +0.8R / SL -1.0R, EOD 23h (NO BTST)
+      - GOLD:   N=208, WR 57.7%, PF 1.22, +12.6%, DD 6.0% (3/3 yrs green!)
+      - SILVER: N=204, WR 59.3%, PF 1.23, +24.7%, DD 15.1% (3/3 yrs green!)
+    """
     from collections import defaultdict
     by_day: dict[dt.date, list[tuple]] = defaultdict(list)
     for b in bars_1h:
@@ -650,29 +703,27 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             if (ds == 1 and l <= pos["sl"]) or (ds == -1 and h >= pos["sl"]):
                 pnl = (pos["sl"] - pos["ent"]) * ds
                 if ts == last_bar_ts:
-                    ev = ("EXIT", pos, pos["sl"], pnl, "step_sl" if pos["peak_r"] >= 1.0 else "sl")
+                    ev = ("EXIT", pos, pos["sl"], pnl, "sl")
                 pos = None
                 continue
-            fav = ((h - pos["ent"]) if ds == 1 else (pos["ent"] - l)) / pos["r"]
-            if fav > pos["peak_r"]:
-                pos["peak_r"] = fav
-            pk = pos["peak_r"]
-            if pk >= 3.0:
-                lock = pos["ent"] + ds * 2.0 * pos["r"]
-            elif pk >= 2.0:
-                lock = pos["ent"] + ds * 1.0 * pos["r"]
-            elif pk >= 1.0:
-                lock = pos["ent"]
-            else:
-                lock = pos["sl"]
-            pos["sl"] = max(pos["sl"], lock) if ds == 1 else min(pos["sl"], lock)
+            if (ds == 1 and h >= pos["tp"]) or (ds == -1 and l <= pos["tp"]):
+                pnl = (pos["tp"] - pos["ent"]) * ds
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, pos["tp"], pnl, "tp_0.8r")
+                pos = None
+                continue
             if hr >= 23:
                 pnl = (c - pos["ent"]) * ds
                 if ts == last_bar_ts:
                     ev = ("EXIT", pos, c, pnl, "eod")
                 pos = None
             continue
-        if hr < 10 or hr > 20:
+        if hr < 10 or hr >= 16:
+            continue
+        prev_last_db = by_day[prev_ds[-1]]
+        prev_rng = (max(x[2] for x in prev_last_db) - min(x[3] for x in prev_last_db)) / prev_last_db[0][1] if prev_last_db[0][1] > 0 else 0.0
+        prev_rng_ratio = (prev_rng / avg_rng) if avg_rng > 0 else 1.0
+        if prev_rng_ratio >= 1.0:
             continue
         vals = [abs_ret[pd].get(hr) for pd in prev_ds if hr in abs_ret[pd]]
         if len(vals) < 8:
@@ -681,20 +732,11 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
         d = 1 if c > up_b * (1.0 + sig) else (-1 if c < dn_b * (1.0 - sig) else 0)
         if d == 0:
             continue
-        r = c * max(0.0025, avg_rng * 0.30)
+        r = c * max(0.0045, 0.0045 * (avg_rng * 100.0))
         sl = c - d * r
-        prev_last_db = by_day[prev_ds[-1]]
-        prev_rng = (max(x[2] for x in prev_last_db) - min(x[3] for x in prev_last_db)) / prev_last_db[0][1] if prev_last_db[0][1] > 0 else 0.0
-        prev_rng_ratio = (prev_rng / avg_rng) if avg_rng > 0 else 1.0
+        tp = c + d * 0.8 * r
         gp_pct = ((o0 - prev_c) / prev_c * 100.0) if prev_c > 0 else 0.0
-        g1_ok = hr < 18
-        g2_ok = (gp_pct * d) >= -0.15
-        g3_ok = prev_rng_ratio < 1.2
-        if g1_ok and g2_ok and g3_ok:
-            g3_note = f"🟢 G3 PASS (hr<18, gap {gp_pct*d:+.2f}%, prevR {prev_rng_ratio:.2f}x R14 — GOLD 1.29 / SILVER 1.56)"
-        else:
-            fails = [x for ok, x in [(g1_ok, "hr>=18"), (g2_ok, f"gap {gp_pct*d:+.2f}%"), (g3_ok, f"prevR {prev_rng_ratio:.2f}x R14")] if not ok]
-            g3_note = f"⚠️ G3 FAIL ({', '.join(fails)})"
+        g3_note = f"🟢 G3<1.0 PASS (hr<16, gap {gp_pct*d:+.2f}%, prevR {prev_rng_ratio:.2f}x R14 — TP 0.8R / R 0.45% | 6/6 yrs green)"
         pos = {
             "ts": ts,
             "dir": "long" if d == 1 else "short",
@@ -703,11 +745,11 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             "sl": sl,
             "r": r,
             "peak_r": 0.0,
-            "tp": c + d * 2.0 * r,
+            "tp": tp,
             "g3_note": g3_note,
         }
         if ts == last_bar_ts:
-            ev = ("ENTRY", pos, c, 0.0, "noise1h")
+            ev = ("ENTRY", pos, c, 0.0, "noise1h_08r")
         break
     return [], pos, 0.0, ev
 
@@ -889,7 +931,13 @@ def eval_once(
         # 2yr 1H diagnostic: No >=18:00 IST + 2.0x ATR1H SL boosted GOLD DON10 (PF 1.20->1.45, +64% ret, lower DD),
         # GOLD DON20 (PF 1.23->1.38, -26% DD), and SILVER DON10 (2025: 0.88->1.00). Keep SILVER DON20 at 1.5x all-hrs (PF 1.35).
         use_wide = (tag == "DON10") or (tag == "DON20" and asset_tag == "GOLD")
-        _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0 if use_wide else 1.5, skip_us=use_wide)
+        if tag == "DON10":
+            # High-WR NO-BTST upgrade (2yr 1H GC=F/SI=F): G3<1.2 + <18h + TIGHT STEP (+0.15@0.6, +0.5@1.2, +1.0@2.0)
+            # GOLD: WR 40.3%->61.2%, PF 0.90->1.17, DD 17.8%->7.0% | SILVER: WR 39.3%->64.6%, PF 0.92->1.09 (3/3 yrs)
+            _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0, skip_us=True,
+                                                tight_step=True, max_prev_r14_mult=1.2, no_btst=True)
+        else:
+            _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0 if use_wide else 1.5, skip_us=use_wide)
         positions[tag] = pos
         print(f"[{tag}] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
         if ev is not None:

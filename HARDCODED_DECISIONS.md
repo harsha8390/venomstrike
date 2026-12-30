@@ -113,7 +113,11 @@ Every hardcoded rule/override in `paper_trade.py`, `gold_paper_trade.py`, and `s
   - **`24/24` sensitivity grid GREEN** (`prevR 0.90%..1.25%`, `SW 0.25%..0.50%`, both indices!). Adaptive `prevR >= 1.00×RV14`:
     - `NIFTY (22–26)`: **`N=121 (~2.2/mo), WR 54.5%, PF 1.32, +₹21,618, DD ₹10,173, R/D 2.13, 5/5 green!`** (`22:1.12..26:2.53`; fixed `>=1.15%`: `67.1%` kept w/o top 3, `CE 1.36 / PE 1.59`, `T2` lost `PF 0.92`).
     - `SENSEX (25–26)`: **`N=41 (~2.3/mo), WR 56.1%, PF 2.74, +₹27,024, DD ₹4,700, R/D 5.75, 3/3 green!`** (`24:99, 25:1.90, 26:4.36`; fixed `>=1.15%`: `56.6%` kept w/o top 3, `CE 1.95 / PE 6.07`).
-  - Zero overlap with all `G3` engines. *Rejected opposite (`prevC` Breakdown): failed `18/18` variants (`PF 0.49–0.78`).*
+  - *Rejected opposite (`prevC` Breakdown): failed `18/18` variants (`PF 0.49–0.78`).*
+- **`gold_paper_trade.py` MCX High-WR `NO-BTST` Upgrades (`2yr 1H GC=F / SI=F`, net `0.06%` cost):**
+  - **`DON10` (`NO-BTST`, `2.0×ATR`, `<18h`, `G3 < 1.2×R14`, `TIGHT STEP` `+0.15@0.6, +0.50@1.2, +1.00@2.0 ATR`):** `GOLD WR 40.3% → 61.2% (PF 0.90 → 1.17, +12.9%, DD 17.8% → 7.0%)`; `SILVER WR 39.3% → 64.6% (PF 0.92 → 1.09, +14.5%, DD 39.5% → 13.8%, 3/3 yrs)`.
+  - **`NOISE1H` (`NO-BTST`, `10 <= hr < 16h`, `G3 < 1.0×R14`, `R = max(0.45%, 0.45%×R14_pct)`, `TP +0.8R / SL −1.0R`):** `GOLD WR 34.7% → 57.7% (PF 0.90 → 1.22, +12.6%, DD 6.0%, 3/3 yrs)`; `SILVER WR 34.5% → 59.3% (PF 1.09 → 1.23, +24.7%, DD 15.1%, 3/3 yrs)`. **`6/6` green metal-years.**
+  - `DON20` kept unchanged for trend-runner diversification.
 - **`Or10G3Engine` (`nifty_5m_or10_g3` & `sensex_5m_or10_g3`, `[P1 HIGH]`, dedicated `< 09:45` morning engine)**
   - Rules: `09:15–09:20` range broken by closed `5m` bar in `09:25–09:40 IST` (same color as breakout), **`G2` (`gap_aligned >= -0.15%`) + `G3` (`prev_day_range < 1.15%`)**, **`R=0.25%`**, `ITM-1`, 1 lot max, `roll_0dte=True` (side-by-side `0DTE ITM-1` quote on `NIFTY` expiry). `NIFTY` uses `STEP_LOCK`; `SENSEX` uses `BE_ONLY_EOD` (w/ EOD warning).
   - *Real 1m `ITM-1` (3/3 indices passed!):* `NIFTY (2022–26)`: `n=347, PF 1.28 (+₹108.8k, DD ₹38.8k, 4/5 green)`; `SENSEX (2025–26)`: `n=118, PF 1.60 (+₹79.4k, DD ₹19.3k, 2/2 green)`; `BANKNIFTY (2024–26, unseen)`: `n=94, PF 1.22 (+₹21.8k, DD ₹28.7k)`.
