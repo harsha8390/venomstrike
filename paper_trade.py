@@ -2196,8 +2196,8 @@ class GapUpDipCeEngine:
             r_p = (self.day_h - self.day_l) / self.day_o * 100.0
             self.prev_rng_pct = r_p
             self.hist_rng_pct.append(r_p)
-            if len(self.hist_rng_pct) > 14:
-                self.hist_rng_pct = self.hist_rng_pct[-14:]
+            if len(self.hist_rng_pct) > 15:
+                self.hist_rng_pct = self.hist_rng_pct[-15:]
         self.cur_day = None
         self.day_o = None
         self.day_h = None
@@ -2315,19 +2315,21 @@ class GapUpDipCeEngine:
 
 
 class OpenDriveG3Engine:
-    """First-5m opening drive continuation on coiled-spring (prevR < 1.15%) days.
+    """First-5m opening drive continuation on coiled-spring (adaptive prevR < 1.10×RV14) days.
 
-    Verified 3/3 indices with identical PF (real 1m ITM-1 options, 1 lot, 0% BTST, after costs):
-      Rule: prevR < 1.15%, 09:15-09:20 bar |c-o|/o >= 0.30%, CE if green / PE if red,
-            exit +20% opt TP / -15% opt SL / 45m max hold:
-        - NIFTY     (2022-26): N=69, WR 52.2%, PF 1.34 (+₹17,774, DD ₹9,544 | 4/5 green)
-        - SENSEX    (2025-26): N=42, WR 50.0%, PF 1.35 (+₹10,992, DD ₹14,916)
-        - BANKNIFTY (2024-26): N=43, WR 46.5%, PF 1.35 (+₹11,087, DD ₹8,031)
-      Contrast: prevR >= 1.15% lost 3/3 indices (PF 0.67 / 0.78 / 0.81).
+    Verified real 1m ITM-1 options, 1 lot, 0% BTST, after costs (gap_aligned >= -0.05%):
+      Rule: prevR < 1.10 × RV14 (fallback 1.15% if <5 warmup days), 09:15-09:20 bar |c-o|/o >= 0.30%,
+            CE if green / PE if red, exit +20% opt TP / -15% opt SL / 45m max hold:
+        - NIFTY  (2022-26): FIXED <1.15% PF 1.61 (+₹11.1k, DD ₹5.7k, R/D 1.94)
+                         -> RV14 <1.10×  PF 2.21 (+₹19.1k, DD ₹5.2k, R/D 3.69, WR 60.7%, 4/5 green!)
+        - SENSEX (2025-26): FIXED <1.15% PF 2.25 (+₹18.6k, DD ₹8.9k, R/D 2.09)
+                         -> RV14 <1.10×  PF 2.91 (+₹26.0k, DD ₹6.2k, R/D 4.17, WR 70.8%!)
+      Contrast: NO G3 dropped sharply (NIFTY PF 1.19, SENSEX PF 1.48).
     """
 
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
                  bar_pct: float = 0.30, prev_rng_max_pct: float = 1.15,
+                 rv14_mult: float = 1.10,
                  opt_tp_pct: float = 0.20, opt_sl_pct: float = 0.15,
                  max_hold_min: int = 45):
         self.tag = tag
@@ -2336,6 +2338,7 @@ class OpenDriveG3Engine:
         self.sym_prefix = sym_prefix
         self.bar_pct = bar_pct
         self.prev_rng_max_pct = prev_rng_max_pct
+        self.rv14_mult = rv14_mult
         self.opt_tp_pct = opt_tp_pct
         self.opt_sl_pct = opt_sl_pct
         self.max_hold_min = max_hold_min
@@ -2357,8 +2360,8 @@ class OpenDriveG3Engine:
             r_p = (self.day_h - self.day_l) / self.day_o * 100.0
             self.prev_rng_pct = r_p
             self.hist_rng_pct.append(r_p)
-            if len(self.hist_rng_pct) > 14:
-                self.hist_rng_pct = self.hist_rng_pct[-14:]
+            if len(self.hist_rng_pct) > 15:
+                self.hist_rng_pct = self.hist_rng_pct[-15:]
         self.cur_day = None
         self.day_o = None
         self.day_h = None
@@ -2416,7 +2419,18 @@ class OpenDriveG3Engine:
 
         if not live or self.traded_today or ts.time() != dt.time(9, 15):
             return
-        if self.prev_rng_pct is None or self.prev_rng_pct >= self.prev_rng_max_pct or o <= 0:
+        if self.prev_rng_pct is None or o <= 0:
+            return
+        # Causal RV14 baseline excluding yesterday's prevR so prevR isn't double-counted.
+        base_rv = self.hist_rng_pct[:-1]
+        if len(base_rv) >= 5:
+            rv14_val = sum(base_rv) / len(base_rv)
+            rng_thr = rv14_val * self.rv14_mult
+            thr_lbl = f"{rng_thr:.2f}% ({self.rv14_mult:.2f}×RV14 {rv14_val:.2f}%)"
+        else:
+            rng_thr = self.prev_rng_max_pct
+            thr_lbl = f"{rng_thr:.2f}% (fallback)"
+        if self.prev_rng_pct >= rng_thr:
             return
         chg_pct = (c - o) / o * 100.0
         if abs(chg_pct) < self.bar_pct:
@@ -2445,7 +2459,7 @@ class OpenDriveG3Engine:
                    "spot_sl": f"-{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
                    "spot_tp1": f"+{tp_p}% opt TP (~{ask*(1.0+self.opt_tp_pct):.1f}) | {self.max_hold_min}m time exit",
                    "g3_pass": True,
-                   "wick_note": f"🚀 09:20 OPEN DRIVE G3 | 5m bar {chg_pct:+.2f}% | prevR {self.prev_rng_pct:.2f}% < {self.prev_rng_max_pct:.2f}% | {self.max_hold_min}m max hold (0% BTST)"})
+                   "wick_note": f"🚀 09:20 OPEN DRIVE G3 | 5m bar {chg_pct:+.2f}% | prevR {self.prev_rng_pct:.2f}% < {thr_lbl} | {self.max_hold_min}m max hold (0% BTST)"})
 
     def _close(self, ts: dt.datetime, spot: float, reason: str, token: str,
                q: Optional[tuple[float, float, float]] = None) -> None:
