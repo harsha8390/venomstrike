@@ -285,10 +285,11 @@ def notify(title: str, body: str) -> None:
     ntfy_topic = os.environ.get("NTFY_TOPIC", "").strip()
     if ntfy_topic:
         try:
+            ntfy_title = title.encode("latin-1", "ignore").decode("latin-1").strip() or "VenomStrike Alert"
             req = urllib.request.Request(
                 f"https://ntfy.sh/{urllib.parse.quote(ntfy_topic)}",
                 data=body.encode("utf-8"),
-                headers={"Title": title, "Priority": "high"},
+                headers={"Title": ntfy_title, "Priority": "high"},
                 method="POST",
             )
             urllib.request.urlopen(req, timeout=10)
@@ -3694,7 +3695,9 @@ def main():
                     r500_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
                     gapdip_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
                     od_bnf.step_5m(ts, o, h, l, c, live=True, token=token, contracts=bnf_contracts)
-            if not _regime_sent and od_nifty.day_o and od_sensex.day_o and od_bnf.day_o:
+            if (not _regime_sent
+                    and od_nifty.cur_day == today and od_sensex.cur_day == today and od_bnf.cur_day == today
+                    and od_nifty.day_o and od_sensex.day_o and od_bnf.day_o):
                 _regime_sent = True
                 try:
                     _fmt_regime_and_notify(today, od_nifty, ifvg_nifty, contracts,

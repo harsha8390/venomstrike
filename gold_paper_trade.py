@@ -643,6 +643,9 @@ def _build_conviction_notes(
             notes.append("⚠️ PRE-US ENTRY (14:00-16:00 IST): Expect US-open spike/bounce around 18:00-19:00; size 1 lot.")
         if tag == "DON20":
             notes.append("📊 Edge: 68–73% hit +0.5R | 56–59% hit +1.0R | PF 1.78–1.90 — move SL to cost @ +0.8R–1.0R!")
+        elif tag == "DON10":
+            notes.append("✅ G3<1.2x R14 PASS | <18h window | NO-BTST EOD 23:00 IST | TIGHT STEP (+0.15@0.6R, +0.50@1.2R, +1.00@2.0R).")
+            notes.append("📊 Edge (2yr 1H NO-BTST): GOLD WR 64.0% PF 1.19 | SILVER WR 64.3% PF 1.17 (fresh <0.6x R14: SILVER WR 67.7% PF 1.35, DD 7.6%).")
         else:
             notes.append("📊 Edge: 68–70% hit +0.5R | 53.5% hit +1.0R | PF 1.49–1.58 — move SL to cost @ +0.8R–1.0R!")
 
@@ -805,8 +808,11 @@ def _dispatch_alerts(
                 style = "🔥 HIGH-VOL CONTINUATION RE-ENTRY (Aligned with open 1H trend)"
                 spot_tgt_txt = "2.5x ATR1H Trail"
             elif act == "ENTRY" and tag == "NOISE1H":
-                style = "⚡ STEP_LOCK (BE@1R, +1R@2R, +2R@3R, EOD 23:00 IST)"
-                spot_tgt_txt = f"{p_info['ent'] + (1 if p_info['dir']=='long' else -1)*p_info['r']:.1f} (BE@1R) | {p_info['tp']:.1f} (+1R@2R)"
+                style = "⚡ HIGH-WR INTRADAY (TP +0.8R / SL -1.0R | EOD 23:00 IST, NO BTST)"
+                spot_tgt_txt = f"{p_info['tp']:.1f} (+0.8R TP | EOD 23:00 IST)"
+            elif tag == "DON10":
+                style = "⚡ HIGH-WR INTRADAY (NO-BTST 23:00 IST | TIGHT STEP +0.15@0.6R, +0.50@1.2R, +1.00@2.0R)"
+                spot_tgt_txt = "TIGHT STEP (EOD 23:00 IST, NO BTST)"
             elif tf_label == "1H":
                 style = "🚀 TREND RUNNER (Multi-day 2.5x ATR1H trail)"
                 spot_tgt_txt = "2.5x ATR1H Trail"
