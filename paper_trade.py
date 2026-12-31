@@ -2483,6 +2483,9 @@ class OpenDriveG3Engine:
         self.pos = None
 
 
+_IFVG_TODAY_FIRST: dict[str, tuple[dt.date, dt.datetime, str]] = {}
+
+
 class IfvgG3Engine:
     """Pure 5m IFVG (Inversion FVG) reversal on coiled-spring (prevR < 1.15%) mornings.
 
@@ -2611,6 +2614,18 @@ class IfvgG3Engine:
                                         "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask}
                             self.trades_today += 1
                             tp_p, sl_p = int(self.opt_tp_pct * 100), int(self.opt_sl_pct * 100)
+                            # Causal cross-index IFVG_G3 confirmation badge (zero lookahead: compares only vs already-fired other index today)
+                            if self.sym_prefix not in _IFVG_TODAY_FIRST or _IFVG_TODAY_FIRST[self.sym_prefix][0] != d_cur:
+                                _IFVG_TODAY_FIRST[self.sym_prefix] = (d_cur, ts, opt)
+                            other_pfx = "SENSEX" if self.sym_prefix == "NIFTY" else ("NIFTY" if self.sym_prefix == "SENSEX" else None)
+                            x_badge = ""
+                            if other_pfx and other_pfx in _IFVG_TODAY_FIRST and _IFVG_TODAY_FIRST[other_pfx][0] == d_cur:
+                                _, o_ts, o_opt = _IFVG_TODAY_FIRST[other_pfx]
+                                lag_m = int((ts - o_ts).total_seconds() // 60)
+                                if o_opt == opt:
+                                    x_badge = f" | 🔥 CROSS-IDX CONFIRM ({other_pfx} {o_opt}, +{lag_m}m — PF 2.64/3.50)"
+                                else:
+                                    x_badge = f" | ⚠️ CROSS-IDX CONFLICT ({other_pfx} {o_opt}, +{lag_m}m — PF 0.75 SKIP!)"
                             log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                                        "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                                        "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": f"ifvg_g3_{opt.lower()}",
@@ -2618,7 +2633,7 @@ class IfvgG3Engine:
                                        "spot_sl": f"-{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
                                        "spot_tp1": f"+{tp_p}% opt TP (~{ask*(1.0+self.opt_tp_pct):.1f}) | {self.max_hold_min}m time exit",
                                        "g3_pass": True,
-                                       "wick_note": f"🔁 5m IFVG G3 {opt} | Inverted [{zbot:.1f}–{ztop:.1f}] | prevR {self.prev_rng_pct:.2f}% < {self.prev_rng_max_pct:.2f}% | {self.max_hold_min}m max hold (0% BTST)"})
+                                       "wick_note": f"🔁 5m IFVG G3 {opt} | Inverted [{zbot:.1f}–{ztop:.1f}] | prevR {self.prev_rng_pct:.2f}% < {self.prev_rng_max_pct:.2f}% | {self.max_hold_min}m max hold (0% BTST){x_badge}"})
                             break
 
         if idx >= 2 and c > 0:
