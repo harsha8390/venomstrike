@@ -223,6 +223,7 @@ def run_donchian_replay(
     tight_step: bool = False,
     max_prev_r14_mult: float | None = None,
     no_btst: bool = False,
+    skip_midday: bool = False,
 ) -> tuple[dt.datetime, dict | None, float, tuple | None]:
     ema50 = atr1h = prev_c = None
     highs, lows = [], []
@@ -305,6 +306,8 @@ def run_donchian_replay(
             continue
 
         if skip_us and hk.hour >= 18:
+            continue
+        if skip_midday and 12 <= hk.hour < 15:
             continue
         if max_prev_r14_mult is not None and len(day_rngs) >= 6:
             prev_r = day_rngs[-1]
@@ -644,8 +647,12 @@ def _build_conviction_notes(
         if tag == "DON20":
             notes.append("📊 Edge: 68–73% hit +0.5R | 56–59% hit +1.0R | PF 1.78–1.90 — move SL to cost @ +0.8R–1.0R!")
         elif tag == "DON10":
-            notes.append("✅ G3<1.2x R14 PASS | <18h window | NO-BTST EOD 23:00 IST | TIGHT STEP (+0.15@0.6R, +0.50@1.2R, +1.00@2.0R).")
-            notes.append("📊 Edge (2yr 1H NO-BTST): GOLD WR 64.0% PF 1.19 | SILVER WR 64.3% PF 1.17 (fresh <0.6x R14: SILVER WR 67.7% PF 1.35, DD 7.6%).")
+            notes.append("✅ G3<1.2x R14 PASS | 09–12h & 15–18h (12–15h trap skipped) | NO-BTST EOD 23:00 IST | TIGHT STEP (+0.15@0.6R, +0.50@1.2R, +1.00@2.0R).")
+            notes.append("📊 Edge (2yr 1H NO-BTST): GOLD PF 1.55 (+28.0%, WR 66.9%) | SILVER PF 1.22 (+22.2%, WR 65.7%) after skipping 12–15h.")
+            if bar_ts.weekday() == 0:
+                notes.append("⚠️ MONDAY CAUTION: Weakest day on both metals (SILVER Mon PF 0.73, GOLD WR 56%).")
+            if p_info.get("dir") == "long":
+                notes.append("⚠️ CE CAUTION: PE breakdowns beat CE breakouts on both metals (SILVER CE PF 1.00 vs PE PF 1.42).")
         else:
             notes.append("📊 Edge: 68–70% hit +0.5R | 53.5% hit +1.0R | PF 1.49–1.58 — move SL to cost @ +0.8R–1.0R!")
 
@@ -667,7 +674,7 @@ def _build_conviction_notes(
     return "\n".join(notes)
 
 
-def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | None, float, tuple | None]:
+def run_noise_area_1h_replay(bars_1h: list[tuple], tp_mult: float = 0.8) -> tuple[list[tuple], dict | None, float, tuple | None]:
     """Zarattini (2024) 14d Noise Area 1H breakout — upgraded NO-BTST high-WR rule.
 
     2yr 1H GC=F/SI=F (net 0.06% MCX cost, 6/6 metal-years GREEN):
@@ -737,9 +744,9 @@ def run_noise_area_1h_replay(bars_1h: list[tuple]) -> tuple[list[tuple], dict | 
             continue
         r = c * max(0.0045, 0.0045 * (avg_rng * 100.0))
         sl = c - d * r
-        tp = c + d * 0.8 * r
+        tp = c + d * tp_mult * r
         gp_pct = ((o0 - prev_c) / prev_c * 100.0) if prev_c > 0 else 0.0
-        g3_note = f"🟢 G3<1.0 PASS (hr<16, gap {gp_pct*d:+.2f}%, prevR {prev_rng_ratio:.2f}x R14 — TP 0.8R / R 0.45% | 6/6 yrs green)"
+        g3_note = f"🟢 G3<1.0 PASS (hr<16, gap {gp_pct*d:+.2f}%, prevR {prev_rng_ratio:.2f}x R14 — TP {tp_mult:.1f}R / R 0.45%)"
         pos = {
             "ts": ts,
             "dir": "long" if d == 1 else "short",
@@ -938,18 +945,23 @@ def eval_once(
         # GOLD DON20 (PF 1.23->1.38, -26% DD), and SILVER DON10 (2025: 0.88->1.00). Keep SILVER DON20 at 1.5x all-hrs (PF 1.35).
         use_wide = (tag == "DON10") or (tag == "DON20" and asset_tag == "GOLD")
         if tag == "DON10":
-            # High-WR NO-BTST upgrade (2yr 1H GC=F/SI=F): G3<1.2 + <18h + TIGHT STEP (+0.15@0.6, +0.5@1.2, +1.0@2.0)
-            # GOLD: WR 40.3%->61.2%, PF 0.90->1.17, DD 17.8%->7.0% | SILVER: WR 39.3%->64.6%, PF 0.92->1.09 (3/3 yrs)
+            # High-WR NO-BTST upgrade (2yr 1H GC=F/SI=F): G3<1.2 + skip 12–15h + <18h + TIGHT STEP
+            # GOLD: PF 1.55 (+28.0%, WR 66.9%) | SILVER: PF 1.22 (+22.2%, WR 65.7%)
             _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0, skip_us=True,
-                                                tight_step=True, max_prev_r14_mult=1.2, no_btst=True)
+                                                tight_step=True, max_prev_r14_mult=1.2, no_btst=True,
+                                                skip_midday=True)
+            positions[tag] = pos
+            print(f"[{tag}] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
+            if ev is not None:
+                events_1h.append((tag, ev))
         else:
+            # DON20 muted for NO-BTST (SILVER 0/3 yrs -19.2%, GOLD PF 1.06); log-only
             _, pos, _, ev = run_donchian_replay(bars_1h, don_period, sl_mult=2.0 if use_wide else 1.5, skip_us=use_wide)
-        positions[tag] = pos
-        print(f"[{tag}] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
-        if ev is not None:
-            events_1h.append((tag, ev))
+            positions[tag] = pos
+            print(f"[{tag} MUTED] 1H {last_1h_ts} | Open: {pos} | Event: {ev}")
 
-    _, pos_na, _, ev_na = run_noise_area_1h_replay(bars_1h)
+    na_tp = 1.5 if asset_tag == "SILVER" else 0.8
+    _, pos_na, _, ev_na = run_noise_area_1h_replay(bars_1h, tp_mult=na_tp)
     positions["NOISE1H"] = pos_na
     print(f"[{asset_tag}][NOISE1H] 1H {last_1h_ts} | Open: {pos_na} | Event: {ev_na}")
     if ev_na is not None:
