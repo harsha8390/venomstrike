@@ -22,6 +22,21 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 _RATE_LOCK = threading.Lock()
 _LAST_REQ = 0.0
 
+# Default high-liquidity universe: NIFTY 50 constituents + DLF (4x faster startup than 218 F&O stocks)
+NIFTY50_PLUS_DLF = [
+    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
+    "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL", "BHARTIARTL",
+    "BPCL", "BRITANNIA", "CIPLA", "COALINDIA", "DRREDDY",
+    "EICHERMOT", "ETERNAL", "GRASIM", "HCLTECH", "HDFCBANK",
+    "HDFCLIFE", "HEROMOTOCO", "HINDALCO", "HINDUNILVR", "ICICIBANK",
+    "INDUSINDBK", "INFY", "ITC", "JIOFIN", "JSWSTEEL",
+    "KOTAKBANK", "LT", "M&M", "MARUTI", "NESTLEIND",
+    "NTPC", "ONGC", "POWERGRID", "RELIANCE", "SBILIFE",
+    "SBIN", "SHRIRAMFIN", "SUNPHARMA", "TATACONSUM", "TATAMOTORS",
+    "TATASTEEL", "TCS", "TECHM", "TITAN", "TRENT",
+    "ULTRACEMCO", "WIPRO", "DLF",
+]
+
 
 def api_get_safe(url: str, token: str, retries: int = 4) -> dict:
     global _LAST_REQ
@@ -377,6 +392,7 @@ def check_open_stock_exits(
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="Run one scan pass and exit")
+    ap.add_argument("--all-fno", action="store_true", help="Scan all ~218 NSE F&O stocks instead of NIFTY 50 + DLF")
     args = ap.parse_args()
 
     now_init = dt.datetime.now(IST)
@@ -386,8 +402,10 @@ def main():
 
     token = load_token()
     today = dt.datetime.now(IST).date()
-    keys, ce_map = load_nse_instruments()
-    print(f"[INIT] Resolved {len(keys)} active NSE F&O stocks", flush=True)
+    target_syms = None if args.all_fno else NIFTY50_PLUS_DLF
+    keys, ce_map = load_nse_instruments(symbols=target_syms)
+    uni_lbl = "all NSE F&O" if args.all_fno else "NIFTY 50 + DLF"
+    print(f"[INIT] Resolved {len(keys)} active {uni_lbl} stocks", flush=True)
 
     baselines: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=4) as ex:
