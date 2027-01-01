@@ -1936,7 +1936,8 @@ class Or10G3Engine:
 
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
                  r_pct: float = 0.0025, be_only_eod: bool = False,
-                 use_bar_sl: bool = False, opt_step2_alert: bool = False):
+                 use_bar_sl: bool = False, opt_step2_alert: bool = False,
+                 max_trades_per_day: int = 1):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -1945,6 +1946,7 @@ class Or10G3Engine:
         self.be_only_eod = be_only_eod
         self.use_bar_sl = use_bar_sl
         self.opt_step2_alert = opt_step2_alert
+        self.max_trades_per_day = max_trades_per_day
         self.cur_day: Optional[dt.date] = None
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
@@ -1955,6 +1957,7 @@ class Or10G3Engine:
         self.or10_h: Optional[float] = None
         self.or10_l: Optional[float] = None
         self.bars_today = 0
+        self.trades_today = 0
         self.traded_today = False
         self.pos: Optional[dict] = None
 
@@ -1975,6 +1978,7 @@ class Or10G3Engine:
             self.or10_h = h
             self.or10_l = l
             self.bars_today = 0
+            self.trades_today = 0
             self.traded_today = False
             self.pos = None
         self.bars_today += 1
@@ -2032,7 +2036,7 @@ class Or10G3Engine:
                     pass
             return
 
-        if not live or self.traded_today or self.or10_h is None or self.or10_l is None:
+        if not live or self.trades_today >= self.max_trades_per_day or self.or10_h is None or self.or10_l is None:
             return
         if not (dt.time(9, 25) <= ts.time() <= dt.time(9, 40)):
             return
@@ -2057,7 +2061,8 @@ class Or10G3Engine:
         sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} {opt}"
         self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt, "dir": d,
                     "ent": c, "sl": sl, "r": r, "peak_r": 0.0, "entry_ltp": ltp, "entry_ask": ask}
-        self.traded_today = True
+        self.trades_today += 1
+        self.traded_today = self.trades_today >= self.max_trades_per_day
         eod_warn = " | ⚠️ EOD HOLD (BE@1R only — exit 15:15, NO BTST!)" if self.be_only_eod else ""
         wed_warn = " | ⚠️ WEDNESDAY" if ts.weekday() == 2 else ""
         dte0_note = ""
@@ -3528,8 +3533,8 @@ def main():
     ar_nifty = AnalystReclaimWatchEngine("nifty_analyst_reclaim_watch", step=50, lot_size=65, sym_prefix="NIFTY")
     ar_sensex = AnalystReclaimWatchEngine("sensex_analyst_reclaim_watch", step=100, lot_size=20, sym_prefix="SENSEX")
     ar_bnf = AnalystReclaimWatchEngine("banknifty_analyst_reclaim_watch", step=100, lot_size=30, sym_prefix="BANKNIFTY")
-    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False, use_bar_sl=True, opt_step2_alert=True)
-    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_bar_sl=True)
+    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False, use_bar_sl=True, opt_step2_alert=True, max_trades_per_day=2)
+    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_bar_sl=True, max_trades_per_day=2)
     na_bnf_g3 = NoiseAreaStepEngine("banknifty_5m_noise_area_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True)
     or10_bnf = Or10G3Engine("banknifty_5m_or10_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0025, be_only_eod=False)
     r500_bnf = Round500BounceEngine("banknifty_5m_round500_bounce", step=100, lot_size=30, sym_prefix="BANKNIFTY", rstep=500)
