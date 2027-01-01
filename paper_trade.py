@@ -1937,7 +1937,7 @@ class Or10G3Engine:
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
                  r_pct: float = 0.0025, be_only_eod: bool = False,
                  use_bar_sl: bool = False, opt_step2_alert: bool = False,
-                 max_trades_per_day: int = 1):
+                 max_trades_per_day: int = 1, rv14_mult: Optional[float] = None):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -1947,6 +1947,8 @@ class Or10G3Engine:
         self.use_bar_sl = use_bar_sl
         self.opt_step2_alert = opt_step2_alert
         self.max_trades_per_day = max_trades_per_day
+        self.rv14_mult = rv14_mult
+        self.hist_rng_pct: list[float] = []
         self.cur_day: Optional[dt.date] = None
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
@@ -1969,7 +1971,12 @@ class Or10G3Engine:
                 self._close(ts, c, "eod_roll", token)
             if self.day_o and self.day_h is not None and self.day_l is not None and self.day_c is not None:
                 self.prev_c = self.day_c
-                self.prev_rng_pct = (self.day_h - self.day_l) / self.day_o * 100.0 if self.day_o > 0 else None
+                rp = (self.day_h - self.day_l) / self.day_o * 100.0 if self.day_o > 0 else None
+                self.prev_rng_pct = rp
+                if rp is not None:
+                    self.hist_rng_pct.append(rp)
+                    if len(self.hist_rng_pct) > 15:
+                        self.hist_rng_pct = self.hist_rng_pct[-15:]
             self.cur_day = d_cur
             self.day_o = o
             self.day_h = h
@@ -2040,7 +2047,14 @@ class Or10G3Engine:
             return
         if not (dt.time(9, 25) <= ts.time() <= dt.time(9, 40)):
             return
-        if self.prev_c is None or self.prev_c <= 0 or self.prev_rng_pct is None or self.prev_rng_pct >= 1.15:
+        if self.prev_c is None or self.prev_c <= 0 or self.prev_rng_pct is None:
+            return
+        base_rv = self.hist_rng_pct[:-1]
+        if self.rv14_mult is not None and len(base_rv) >= 5:
+            g3_thr = (sum(base_rv) / len(base_rv)) * self.rv14_mult
+        else:
+            g3_thr = 1.15
+        if self.prev_rng_pct >= g3_thr:
             return
         d = "long" if (c > self.or10_h and c > o) else ("short" if (c < self.or10_l and c < o) else None)
         if not d:
@@ -3533,8 +3547,8 @@ def main():
     ar_nifty = AnalystReclaimWatchEngine("nifty_analyst_reclaim_watch", step=50, lot_size=65, sym_prefix="NIFTY")
     ar_sensex = AnalystReclaimWatchEngine("sensex_analyst_reclaim_watch", step=100, lot_size=20, sym_prefix="SENSEX")
     ar_bnf = AnalystReclaimWatchEngine("banknifty_analyst_reclaim_watch", step=100, lot_size=30, sym_prefix="BANKNIFTY")
-    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False, use_bar_sl=True, opt_step2_alert=True, max_trades_per_day=2)
-    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_bar_sl=True, max_trades_per_day=2)
+    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False, use_bar_sl=True, opt_step2_alert=True, max_trades_per_day=2, rv14_mult=1.10)
+    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_bar_sl=True, max_trades_per_day=2, rv14_mult=1.10)
     na_bnf_g3 = NoiseAreaStepEngine("banknifty_5m_noise_area_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True)
     or10_bnf = Or10G3Engine("banknifty_5m_or10_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0025, be_only_eod=False)
     r500_bnf = Round500BounceEngine("banknifty_5m_round500_bounce", step=100, lot_size=30, sym_prefix="BANKNIFTY", rstep=500)
