@@ -218,10 +218,12 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     cv = 0.0
     tp_vol = 0.0
     lod = bars[0][3]
+    hod = bars[0][2]
     vwaps = []
     for b in bars:
         _, _, h, l, c, v = b
         lod = min(lod, l)
+        hod = max(hod, h)
         w = v if v > 0 else 1.0
         tp_vol += ((h + l + c) / 3.0) * w
         cv += w
@@ -251,18 +253,24 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
         if c > sl and (c - sl) / c >= 0.0025:
             hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (25:1.95|26:1.45; early<=09:35)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 2. GapDn2%_VWAP_Rev_Long (09:20 - 10:30)
-    if k >= 1 and mins <= 630 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
+    # 2. GapDn2%_VWAP_Rev_Long (EARLY <= 09:45 IST; 60d PF 2.33 vs >09:45 PF 0.27)
+    if k >= 1 and mins <= 585 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
         sl = lod - 0.1 * info["atr"]
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "pf": "1.52 (2025: 1.71 | 2026: 1.45)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "side": "LONG", "pf": "1.52 (2025: 1.71 | 2026: 1.45; early<=09:45 60d PF 2.33)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+
+    # 2b. GapUp2%_VWAP_Rev_Short (<= 10:30 IST; 60d 54-stock mirror: N=32, WR 46.9%, PF 1.40, +4.82%)
+    if k >= 1 and mins <= 630 and gap_pct >= 2.0 and c < o and c < vwap and pc >= p_vwap:
+        sl = hod + 0.1 * info["atr"]
+        if sl > c and (sl - c) / c >= 0.0025:
+            hits.append({"strat": "GapUp2%_VWAP_Rev_Short", "side": "SHORT", "pf": "60d PF 1.40 (N=32, WR 46.9% — SHORT mirror)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     # 3. RVOL3x (ORB5 primary, ORB15 fallback, <= 10:15 IST + ext <= 1.0% + vol_alive >= 0.5x prev 3 bars)
-    # 60d 56-stock check: ALL PF 1.44 -> EARLY+CLEAN PF 2.42 (55.6% WR, 85% profit in 36% trades); >10:15 PF 0.87
+    # 60d 56-stock check: ALL PF 1.44 -> EARLY+CLEAN PF 2.42 (1.5R: WR 64.3%, PF 2.34)
     if k >= 1 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01 and c > vwap:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB5_Long", "pf": "1.27 (EARLY+CLEAN 60d PF 2.42, 55.6% WR)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "RVOL3x_ORB5_Long", "side": "LONG", "pf": "1.27 (EARLY+CLEAN 60d: 1.5R PF 2.34, WR 64.3% | 2.0R PF 2.11)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
     elif or15_h is not None and k >= 3 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01 and c > vwap:
         sl = 0.5 * (or15_h + or15_l)
         if c > sl and (c - sl) / c >= 0.0025:
@@ -273,8 +281,10 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
 
 def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: float = 20000.0) -> tuple[str, str]:
     e, sl = hit["entry"], hit["sl"]
-    r = e - sl
-    tgt = e + 2.0 * r
+    is_short = hit.get("side") == "SHORT"
+    r = (sl - e) if is_short else (e - sl)
+    tgt = (e - 2.0 * r) if is_short else (e + 2.0 * r)
+    tgt_15 = (e - 1.5 * r) if is_short else (e + 1.5 * r)
     sl_pct = r / e * 100.0
     # 5x MIS sizing: max notional = 5 * capital, max 1R risk = 2.5% of capital (Rs 500 on Rs 20k)
     max_qty_margin = int((capital * 5.0 * 0.95) // e)
@@ -284,7 +294,7 @@ def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: flo
     tgt_rs = qty * 2.0 * r
 
     opt_block = ""
-    if opt_info:
+    if opt_info and not is_short:
         ltp, bid, ask = opt_info["ltp"], opt_info["bid"], opt_info["ask"]
         oi = float(opt_info.get("oi") or 0.0)
         vol = float(opt_info.get("vol") or 0.0)
@@ -307,13 +317,17 @@ def format_alert(sym: str, hit: dict, opt_info: dict | None = None, capital: flo
                 f"🎯 Opt Target: ~{opt_tgt:.2f}   |   🛑 Opt SL: ~{opt_sl:.2f}  [delta ~0.50]\n"
             )
 
-    title = f"[STOCK IN PLAY] BUY {sym} ({hit['strat']})"
+    act_lbl = "SELL" if is_short else "BUY"
+    icon = "🔴 SELL EQUITY MIS / PE" if is_short else "🟢 BUY EQUITY MIS / CE"
+    title = f"[STOCK IN PLAY] {act_lbl} {sym} ({hit['strat']})"
+    sl_sign = "+" if is_short else "-"
+    tp_sign = "-" if is_short else "+"
     body = (
-        f"🟢 BUY EQUITY MIS / CE  |  {sym}\n"
+        f"{icon}  |  {sym}\n"
         f"📊 Setup: {hit['strat']}\n"
-        f"📈 2yr Edge: PF {hit['pf']}\n\n"
-        f"💵 Spot Entry ~: {e:.2f}   |   🛑 Spot SL: {sl:.2f} (-{sl_pct:.2f}%)\n"
-        f"🎯 Spot Target (2.0R): {tgt:.2f} (+{2*sl_pct:.2f}%)\n"
+        f"📈 Edge: PF {hit['pf']}\n\n"
+        f"💵 Spot Entry ~: {e:.2f}   |   🛑 Spot SL: {sl:.2f} ({sl_sign}{sl_pct:.2f}%)\n"
+        f"🎯 Spot Target: {tgt_15:.2f} (1.5R book) / {tgt:.2f} (2.0R, {tp_sign}{2*sl_pct:.2f}%)\n"
         f"📦 MIS Qty (₹20k 5x): {qty} sh  (Risk ~₹{risk_rs:.0f} | Tgt ~₹{tgt_rs:.0f})"
         f"{opt_block}\n"
         f"⚡ Gap: {hit['gap']:+.2f}%  |  RVOL: {hit['rvol']:.1f}x  |  🕒 {hit['ts'].strftime('%H:%M')} IST"
@@ -333,13 +347,15 @@ def check_open_stock_exits(
         ltp, _, _ = fetch_opt_quote(token, p["key"])
         if ltp <= 0 and not is_eod:
             continue
-        hit_tgt = ltp > 0 and ltp >= p["tgt"]
-        hit_sl = ltp > 0 and ltp <= p["sl"]
+        is_short = p.get("side") == "SHORT"
+        hit_tgt = ltp > 0 and ((ltp <= p["tgt"]) if is_short else (ltp >= p["tgt"]))
+        hit_sl = ltp > 0 and ((ltp >= p["sl"]) if is_short else (ltp <= p["sl"]))
         if not (hit_tgt or hit_sl or is_eod):
             continue
         reason = "TARGET 2.0R" if hit_tgt else ("SL" if hit_sl else "EOD 15:15")
-        icon = "✅" if (hit_tgt or (is_eod and ltp > p["entry"])) else "❌"
-        move_pct = ((ltp - p["entry"]) / p["entry"] * 100.0) if (ltp > 0 and p["entry"] > 0) else 0.0
+        raw_mv = ((ltp - p["entry"]) / p["entry"] * 100.0) if (ltp > 0 and p["entry"] > 0) else 0.0
+        move_pct = -raw_mv if is_short else raw_mv
+        icon = "✅" if (hit_tgt or (is_eod and move_pct > 0)) else "❌"
         opt_line = ""
         if p.get("opt_key"):
             oltp, obid, _ = fetch_opt_quote(token, p["opt_key"])
@@ -413,15 +429,17 @@ def main():
                                 alerted.add(k_id)
                                 opt_info = None
                                 opt_liq_ok = False
-                                con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
-                                if con:
-                                    ltp, bid, ask, vol, oi = fetch_opt_quote_full(token, con["key"])
-                                    opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask, "vol": vol, "oi": oi}
-                                    opt_liq_ok, _ = is_option_liquid(ltp, bid, ask, oi, max_spread_pct=5.0)
+                                if hit.get("side", "LONG") != "SHORT":
+                                    con = pick_atm_ce(ce_map.get(sym, []), hit["entry"], today)
+                                    if con:
+                                        ltp, bid, ask, vol, oi = fetch_opt_quote_full(token, con["key"])
+                                        opt_info = {**con, "ltp": ltp, "bid": bid, "ask": ask, "vol": vol, "oi": oi}
+                                        opt_liq_ok, _ = is_option_liquid(ltp, bid, ask, oi, max_spread_pct=5.0)
                                 open_positions[k_id] = {
                                     "sym": sym,
                                     "key": baselines[sym]["key"],
                                     "strat": hit["strat"],
+                                    "side": hit.get("side", "LONG"),
                                     "entry": hit["entry"],
                                     "sl": hit["sl"],
                                     "tgt": hit.get("tgt", hit["entry"] + 2.0 * (hit["entry"] - hit["sl"])),
