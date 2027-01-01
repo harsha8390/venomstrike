@@ -210,7 +210,7 @@ def batch_prefilter(baselines: dict[str, dict], token: str, now: dt.datetime) ->
             gap_pct = (op / info["prev_close"] - 1.0) * 100.0
             avg_v = info["avg_cv"].get(k_est) or 0.0
             rvol = (vol / avg_v) if avg_v > 0 else 0.0
-            if abs(gap_pct) >= 1.8 or rvol >= 2.2:
+            if abs(gap_pct) >= 1.4 or rvol >= 2.0:
                 candidates.append(s)
     return candidates
 
@@ -257,39 +257,34 @@ def scan_stock_today(info: dict, token: str, today: dt.date) -> list[dict]:
     mins = ts.hour * 60 + ts.minute
 
     hits = []
-    # 1. GapUp2% (ORB5 primary, ORB15 fallback, EARLY window 09:20 - 09:35 IST)
-    # 60d 56-stock check: 09:20-09:35 PF 1.92 (66.7% WR) vs 09:40-10:15 PF 0.15 (16.7% WR)
-    if k >= 1 and mins <= 575 and gap_pct >= 2.0 and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01:
+    # 1. GapUp1.5% (ORB5 primary, ORB15 fallback, EARLY window 09:20 - 09:35 IST)
+    # 60d NIFTY50+DLF plateau: >=1.0% PF 1.46 | >=1.5% PF 2.00 (58.3% WR, N=24) | >=2.0% PF 4.84
+    if k >= 1 and mins <= 575 and gap_pct >= 1.5 and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_ORB5_Long", "pf": "1.80 (25:2.18|26:1.53; early<=09:35 PF 1.92)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
-    elif or15_h is not None and k >= 3 and mins <= 575 and gap_pct >= 2.0 and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01:
+            hits.append({"strat": "GapUp1.5%_ORB5_Long", "side": "LONG", "pf": "60d NIFTY50+DLF PF 2.00 (58.3% WR; >=2% PF 4.84)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 575 and gap_pct >= 1.5 and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01:
         sl = 0.5 * (or15_h + or15_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_ORB15_Long", "pf": "1.65 (25:1.95|26:1.45; early<=09:35)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "GapUp1.5%_ORB15_Long", "side": "LONG", "pf": "60d NIFTY50+DLF (early<=09:35)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 2. GapDn2%_VWAP_Rev_Long (EARLY <= 09:45 IST; 60d PF 2.33 vs >09:45 PF 0.27)
-    if k >= 1 and mins <= 585 and gap_pct <= -2.0 and c > o and c > vwap and pc <= p_vwap:
+    # 2. GapDn1.5%_VWAP_Rev_Long (EARLY <= 09:45 IST)
+    # 60d NIFTY50+DLF plateau: <=-1.0% PF 1.46 (N=128) | <=-1.5% PF 1.36 (N=46) | <=-2.0% PF 1.57 (N=25)
+    if k >= 1 and mins <= 585 and gap_pct <= -1.5 and c > o and c > vwap and pc <= p_vwap:
         sl = lod - 0.1 * info["atr"]
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "GapDn2%_VWAP_Rev_Long", "side": "LONG", "pf": "1.52 (2025: 1.71 | 2026: 1.45; early<=09:45 60d PF 2.33)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "GapDn1.5%_VWAP_Rev_Long", "side": "LONG", "pf": "60d NIFTY50+DLF PF 1.36 (45.7% WR; <=-2% PF 1.57)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
-    # 2b. GapUp2%_VWAP_Rev_Short (<= 10:30 IST; 60d 54-stock mirror: N=32, WR 46.9%, PF 1.40, +4.82%)
-    if k >= 1 and mins <= 630 and gap_pct >= 2.0 and c < o and c < vwap and pc >= p_vwap:
-        sl = hod + 0.1 * info["atr"]
-        if sl > c and (sl - c) / c >= 0.0025:
-            hits.append({"strat": "GapUp2%_VWAP_Rev_Short", "side": "SHORT", "pf": "60d PF 1.40 (N=32, WR 46.9% — SHORT mirror)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
-
-    # 3. RVOL3x (ORB5 primary, ORB15 fallback, <= 10:15 IST + ext <= 1.0% + vol_alive >= 0.5x prev 3 bars)
-    # 60d 56-stock check: ALL PF 1.44 -> EARLY+CLEAN PF 2.42 (1.5R: WR 64.3%, PF 2.34)
-    if k >= 1 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01 and c > vwap:
+    # 3. RVOL2.5x (ORB5 primary, ORB15 fallback, <= 10:15 IST + ext <= 1.0% + vol_alive >= 0.5x prev 3 bars)
+    # 60d NIFTY50+DLF plateau: >=2.0x PF 1.34 (N=82) | >=2.5x PF 1.84 (66.7% WR, N=54) | >=3.0x PF 1.67 (N=35)
+    if k >= 1 and mins <= 615 and rvol >= 2.5 and vol_alive and c > or5_h and pc <= or5_h and (c - or5_h) / or5_h <= 0.01 and c > vwap:
         sl = 0.5 * (or5_h + or5_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB5_Long", "side": "LONG", "pf": "1.27 (EARLY+CLEAN 60d: 1.5R PF 2.34, WR 64.3% | 2.0R PF 2.11)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
-    elif or15_h is not None and k >= 3 and mins <= 615 and rvol >= 3.0 and vol_alive and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01 and c > vwap:
+            hits.append({"strat": "RVOL2.5x_ORB5_Long", "side": "LONG", "pf": "60d NIFTY50+DLF 1.5R PF 1.84 (66.7% WR, N=54)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+    elif or15_h is not None and k >= 3 and mins <= 615 and rvol >= 2.5 and vol_alive and c > or15_h and pc <= or15_h and (c - or15_h) / or15_h <= 0.01 and c > vwap:
         sl = 0.5 * (or15_h + or15_l)
         if c > sl and (c - sl) / c >= 0.0025:
-            hits.append({"strat": "RVOL3x_ORB15_Long", "pf": "1.31 (EARLY+CLEAN)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
+            hits.append({"strat": "RVOL2.5x_ORB15_Long", "side": "LONG", "pf": "60d NIFTY50+DLF (EARLY+CLEAN)", "gap": gap_pct, "rvol": rvol, "entry": c, "sl": sl, "ts": ts})
 
     return hits
 
@@ -478,7 +473,7 @@ def main():
 
         if not hb_sent and not args.once:
             hb_sent = True
-            notify("[HEARTBEAT] Stocks-in-Play Scanner Active", f"Monitoring {len(baselines)} NSE F&O stocks (09:20-11:05 IST) for Gap>=2% & RVOL>=3x.")
+            notify("[HEARTBEAT] Stocks-in-Play Scanner Active", f"Monitoring {len(baselines)} NIFTY50+DLF stocks (09:20-11:05 IST) for |Gap|>=1.5% & RVOL>=2.5x.")
 
         if args.once:
             break
