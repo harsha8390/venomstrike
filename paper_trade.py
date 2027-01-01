@@ -1570,7 +1570,8 @@ class NoiseAreaStepEngine:
     """
 
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
-                 r_pct: float = 0.0025, be_only_eod: bool = False, use_g3: bool = False):
+                 r_pct: float = 0.0025, be_only_eod: bool = False, use_g3: bool = False,
+                 gb_15_50_alert: bool = False):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -1578,6 +1579,7 @@ class NoiseAreaStepEngine:
         self.r_pct = r_pct
         self.be_only_eod = be_only_eod
         self.use_g3 = use_g3
+        self.gb_15_50_alert = gb_15_50_alert
         self.hist_abs: list[dict[int, float]] = []  # last 14 completed days
         self.hist_rng_pct: list[float] = []  # last 5 completed days (H-L)/O %
         self.cur_day_abs: dict[int, float] = {}
@@ -1722,6 +1724,25 @@ class NoiseAreaStepEngine:
                 self.pos = None
                 return
             self._update_step_lock(p, h if p["dir"] == "long" else l)
+            if self.gb_15_50_alert and p.get("entry_ask", 0.0) > 0 and not p.get("gb15_alert_sent"):
+                try:
+                    ltp, bid, _ = fetch_quote(token, p["key"])
+                    px = bid if bid > 0 else ltp
+                    if px > 0:
+                        ret = (px - p["entry_ask"]) / p["entry_ask"]
+                        p["peak_opt_pct"] = max(p.get("peak_opt_pct", 0.0), ret)
+                        pop = p["peak_opt_pct"]
+                        if pop >= 0.15 and ret <= pop * 0.50:
+                            p["gb15_alert_sent"] = True
+                            notify(
+                                f"[EXIT ALERT - GB_15_50] {p['symbol']} ({self.tag})",
+                                f"Advisory only (position NOT auto-closed):\n"
+                                f"Gave back >=50% of peak opt gain!\n"
+                                f"Peak opt: {pop*100:+.1f}% | Now: {ret*100:+.1f}% (px {px:.1f} vs entry {p['entry_ask']:.1f})\n"
+                                f"Spot: {c:.1f} | Consider booking profit on reversal.",
+                            )
+                except Exception:
+                    pass
             return
 
         if not live or self.traded_today or self.pos is not None or self.prev_close is None:
@@ -1914,13 +1935,16 @@ class Or10G3Engine:
     """
 
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
-                 r_pct: float = 0.0025, be_only_eod: bool = False):
+                 r_pct: float = 0.0025, be_only_eod: bool = False,
+                 use_bar_sl: bool = False, opt_step2_alert: bool = False):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
         self.sym_prefix = sym_prefix
         self.r_pct = r_pct
         self.be_only_eod = be_only_eod
+        self.use_bar_sl = use_bar_sl
+        self.opt_step2_alert = opt_step2_alert
         self.cur_day: Optional[dt.date] = None
         self.day_o: Optional[float] = None
         self.day_h: Optional[float] = None
@@ -1984,6 +2008,28 @@ class Or10G3Engine:
                     (p["ent"] + (1.0 if is_l else -1.0) * p["r"]) if pk >= 2.0 else (p["ent"] if pk >= 1.0 else p["sl"])
                 )
             p["sl"] = max(p["sl"], lk) if is_l else min(p["sl"], lk)
+            if live and self.opt_step2_alert and p.get("entry_ask", 0.0) > 0:
+                try:
+                    ltp, bid, _ = fetch_quote(token, p["key"])
+                    px = bid if bid > 0 else ltp
+                    if px > 0:
+                        ret = (px - p["entry_ask"]) / p["entry_ask"]
+                        p["peak_opt_pct"] = max(p.get("peak_opt_pct", 0.0), ret)
+                        pop = p["peak_opt_pct"]
+                        sent = p.setdefault("opt_step2_sent", set())
+                        for trig, flr, lbl in ((0.50, 0.25, "+25%@+50%"), (0.30, 0.10, "+10%@+30%"), (0.20, 0.00, "BE@+20%")):
+                            if pop >= trig and ret <= flr and lbl not in sent:
+                                sent.add(lbl)
+                                notify(
+                                    f"[EXIT ALERT - OPT_STEP2] {p['symbol']} ({self.tag})",
+                                    f"Advisory only (position NOT auto-closed):\n"
+                                    f"Tier hit: {lbl}\n"
+                                    f"Peak opt: {pop*100:+.1f}% | Now: {ret*100:+.1f}% (px {px:.1f} vs entry {p['entry_ask']:.1f})\n"
+                                    f"Spot: {c:.1f} | Consider booking/trailing to protect gains.",
+                                )
+                                break
+                except Exception:
+                    pass
             return
 
         if not live or self.traded_today or self.or10_h is None or self.or10_l is None:
@@ -2001,7 +2047,7 @@ class Or10G3Engine:
             return
         opt = "CE" if d == "long" else "PE"
         r = c * self.r_pct
-        sl = c - r if d == "long" else c + r
+        sl = (l if d == "long" else h) if self.use_bar_sl else (c - r if d == "long" else c + r)
         tp1 = c + r if d == "long" else c - r
         tp2 = c + 2.0 * r if d == "long" else c - 2.0 * r
         con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
@@ -2030,7 +2076,8 @@ class Or10G3Engine:
         log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
                    "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                    "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "or10_g3",
-                   "lots": f"1 ({self.lot_size} qty)", "spot_sl": f"{sl:.1f}",
+                   "lots": f"1 ({self.lot_size} qty)",
+                   "spot_sl": f"{sl:.1f} (SL_BAR_WICK)" if self.use_bar_sl else f"{sl:.1f}",
                    "spot_tp1": f"{tp1:.1f} (BE@1R) | EOD 15:15" if self.be_only_eod else f"{tp1:.1f} (BE@1R) | {tp2:.1f} (+1R@2R)",
                    "wick_note": f"{_wick_check_note(o, h, l, c, d == 'long')} | 🟢 G2+G3 PASS (gap {gap_al:+.2f}%, prevR {self.prev_rng_pct:.2f}%){eod_warn}{wed_warn}{dte0_note}"})
 
@@ -3476,13 +3523,13 @@ def main():
     iv_sensex_eng = IvLowBreakPeEngine("sensex_5m_iv_low_break_pe", step=100, lot_size=20, sym_prefix="SENSEX")
     na_nifty_eng = NoiseAreaStepEngine("nifty_5m_noise_area", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0020, be_only_eod=False)
     na_sensex_eng = NoiseAreaStepEngine("sensex_5m_noise_area", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True)
-    na_nifty_g3 = NoiseAreaStepEngine("nifty_5m_noise_area_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True)
+    na_nifty_g3 = NoiseAreaStepEngine("nifty_5m_noise_area_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True, gb_15_50_alert=True)
     na_sensex_g3 = NoiseAreaStepEngine("sensex_5m_noise_area_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_g3=True)
     ar_nifty = AnalystReclaimWatchEngine("nifty_analyst_reclaim_watch", step=50, lot_size=65, sym_prefix="NIFTY")
     ar_sensex = AnalystReclaimWatchEngine("sensex_analyst_reclaim_watch", step=100, lot_size=20, sym_prefix="SENSEX")
     ar_bnf = AnalystReclaimWatchEngine("banknifty_analyst_reclaim_watch", step=100, lot_size=30, sym_prefix="BANKNIFTY")
-    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False)
-    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True)
+    or10_nifty = Or10G3Engine("nifty_5m_or10_g3", step=50, lot_size=65, sym_prefix="NIFTY", r_pct=0.0025, be_only_eod=False, use_bar_sl=True, opt_step2_alert=True)
+    or10_sensex = Or10G3Engine("sensex_5m_or10_g3", step=100, lot_size=20, sym_prefix="SENSEX", r_pct=0.0025, be_only_eod=True, use_bar_sl=True)
     na_bnf_g3 = NoiseAreaStepEngine("banknifty_5m_noise_area_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0020, be_only_eod=False, use_g3=True)
     or10_bnf = Or10G3Engine("banknifty_5m_or10_g3", step=100, lot_size=30, sym_prefix="BANKNIFTY", r_pct=0.0025, be_only_eod=False)
     r500_bnf = Round500BounceEngine("banknifty_5m_round500_bounce", step=100, lot_size=30, sym_prefix="BANKNIFTY", rstep=500)
