@@ -353,7 +353,7 @@ STRATEGY_EDGE = {
     "sensex_5m_pm_drive_g3": "📊 Real-Opt (25-26, 13:30-14:45 |bar|>=0.18% + prevR<1.15%, ITM-1): N=34 (~1.9/mo), WR 58.8% | PF 1.60 (+₹13.5k, DD ₹6.5k, R/D 2.08; MaxCL=4, 16.6% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
     "nifty_5m_prevc_bounce_wide": "📊 5yr Real-Opt (22-26, prevR>=1.00×RV14, |gap|>=0.10%, SW>=0.35%, cross prevC bounce, ATM): N=121 (~2.2/mo) | WR 54.5% | PF 1.32 (+₹21.6k, DD ₹10.2k, R/D 2.13, 5/5 green! 67% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
     "sensex_5m_prevc_bounce_wide": "📊 Real-Opt (25-26, prevR>=1.00×RV14, |gap|>=0.10%, SW>=0.35%, cross prevC bounce, ATM): N=41 (~2.3/mo) | WR 56.1% | PF 2.74 (+₹27.0k, DD ₹4.7k, R/D 5.75, 3/3 green! 57% kept w/o top 3) — +20%/-15% opt SL, 60m/EOD (0% BTST).",
-    "nifty_5m_bb30_follow_narrow": "📊 5yr Real-Opt (22-26, prevR<1.00×RV14, BB20 z>=3.0σ FOLLOW, ITM-1): N=421 (~7.8/mo) | WR 50.4% | PF 1.33 (+₹71.7k, DD ₹15.9k, R/D 4.51, MCL=4, 83.1% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
+    "nifty_5m_bb30_follow_narrow": "📊 5yr Real-Opt (22-26, prevR<1.00×RV14, BB20 z>=3.0σ FOLLOW, |c-EMA9|>=0.12%, ITM-1): N=250 (~5.1/mo) | WR 55.2% | PF 1.62 (+₹87.8k, DD ₹12.5k, R/D 6.99, K3 86.2%; +0.5%/side slip PF 1.39 +₹59.9k!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "nifty_5m_imp3_follow": "📊 5yr Real-Opt (22-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=240 (~4.4/mo) | WR 52.1% | PF 1.28 (+₹55.6k, DD ₹19.8k, R/D 2.80, MCL=4, 73.9% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "sensex_5m_imp3_follow": "📊 Real-Opt (25-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=76 (~4.2/mo) | WR 53.9% | PF 1.53 (+₹33.3k, DD ₹8.5k, R/D 3.94, MCL=5, 52.2% kept w/o top 3, 3/3 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, |c-EMA9|<0.15%, max 1/d, ITM-1): N=482 (~9.8/mo) | WR 33.6% | PF 1.49 (+₹102.5k; +0.5%/side slip PF 1.23 +₹54.1k!) — 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
@@ -3164,7 +3164,8 @@ class BbFollowNarrowEngine:
                  lot_size: int = 65, sym_prefix: str = "NIFTY",
                  z_min: float = 3.0, lookback: int = 20, fallback_prev_rng_pct: float = 1.15,
                  opt_tp_pct: float = 0.20, opt_sl_pct: float = 0.15,
-                 max_hold_min: int = 45, max_entry_time: dt.time = dt.time(14, 0)):
+                 max_hold_min: int = 45, max_entry_time: dt.time = dt.time(14, 0),
+                 min_ema_dist_pct: float = 0.12, ema_len: int = 9):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -3176,6 +3177,8 @@ class BbFollowNarrowEngine:
         self.opt_sl_pct = opt_sl_pct
         self.max_hold_min = max_hold_min
         self.max_entry_time = max_entry_time
+        self.min_ema_dist_pct = min_ema_dist_pct
+        self.k_ema = 2.0 / (ema_len + 1.0)
         self.cur_day: Optional[dt.date] = None
         self.prev_rng_pct: Optional[float] = None
         self.hist_rng_pct: list[float] = []
@@ -3183,6 +3186,7 @@ class BbFollowNarrowEngine:
         self.day_h: Optional[float] = None
         self.day_l: Optional[float] = None
         self.closes_today: list[float] = []
+        self.ema: Optional[float] = None
         self.traded_today = False
         self.pos: Optional[dict] = None
 
@@ -3196,6 +3200,7 @@ class BbFollowNarrowEngine:
         self.cur_day = None
         self.day_o = self.day_h = self.day_l = None
         self.closes_today = []
+        self.ema = None
         self.traded_today = False
         self.pos = None
 
@@ -3217,6 +3222,7 @@ class BbFollowNarrowEngine:
 
         win = self.closes_today[-self.lookback:]
         self.closes_today.append(c)
+        self.ema = c if self.ema is None else (c * self.k_ema + self.ema * (1.0 - self.k_ema))
 
         if self.pos is not None:
             p = self.pos
@@ -3254,6 +3260,10 @@ class BbFollowNarrowEngine:
         z = (c - mu) / sd
         if abs(z) < self.z_min:
             return
+        ema_dist_pct = abs(c - self.ema) / c * 100.0 if (self.ema is not None and c > 0) else 0.0
+        if self.min_ema_dist_pct is not None and ema_dist_pct < self.min_ema_dist_pct:
+            print(f"[{self.tag}] skip dead-squeeze BB30 {ts.isoformat()}: |c-EMA9|={ema_dist_pct:.3f}% < {self.min_ema_dist_pct:.2f}%")
+            return
         opt = "CE" if z > 0 else "PE"
         con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if not con:
@@ -3272,7 +3282,7 @@ class BbFollowNarrowEngine:
                    "spot_sl": f"-{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
                    "spot_tp1": f"+{tp_p}% opt TP (~{ask*(1.0+self.opt_tp_pct):.1f}) | {self.max_hold_min}m / EOD 15:15",
                    "g3_pass": True,
-                   "wick_note": f"⚡ BB20 {z:+.2f}σ FOLLOW (NARROW {self.prev_rng_pct:.2f}% < RV14 {thr:.2f}%) | K3 83.1% | 0% BTST"})
+                   "wick_note": f"⚡ BB20 {z:+.2f}σ FOLLOW (NARROW {self.prev_rng_pct:.2f}% < RV14 {thr:.2f}% | |c-EMA9| {ema_dist_pct:.2f}%) | K3 86.2% | 0% BTST"})
 
     def _close(self, ts: dt.datetime, spot: float, reason: str, token: str,
                q: Optional[tuple[float, float, float]] = None) -> None:
