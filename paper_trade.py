@@ -3569,6 +3569,29 @@ def _fmt_regime_and_notify(today: dt.date, od_nf: OpenDriveG3Engine, ifvg_nf: If
             return f"❌(|gap| {abs(gap):.2f}%>=0.40%)" if gap is not None else "❌(no gap)"
         return "✅"
 
+    def _premkt_bias(od: OpenDriveG3Engine) -> str:
+        tags: list[str] = []
+        pr = od.prev_rng_pct
+        base = od.hist_rng_pct[:-1]
+        rv = (sum(base) / len(base)) if len(base) >= 5 else None
+        ratio = (pr / rv) if (pr is not None and rv is not None and rv > 0) else None
+        gap = ((od.day_o - od.prev_close) / od.prev_close * 100.0) if (od.day_o and od.prev_close) else None
+        if gap is not None:
+            if gap < -0.50:
+                tags.append("BIG GAP DN: Rebound bias (57-59% CE, PE fakeout 55-56%, low chop 20%)")
+            elif 0.10 <= gap < 0.50:
+                tags.append("SM GAP UP: PE-drift/chop (57% PE, chop 35-36%)")
+            elif gap >= 0.50:
+                tags.append("BIG GAP UP: High OR fakeout (53%)")
+        if ratio is not None:
+            if ratio >= 1.40:
+                tags.append(f"BLOWOUT {ratio:.2f}xRV14: Hangover chop (OR fk 51-54%)")
+            elif ratio < 0.60:
+                tags.append(f"ULTRA-TIGHT {ratio:.2f}xRV14: Quiet/PE lean (59% PE)")
+            elif ratio < 1.00:
+                tags.append(f"NARROW {ratio:.2f}xRV14: Cleanest OR breaks (fk 44-46%)")
+        return (" | ".join(tags)) if tags else "NEUTRAL (flat/normal)"
+
     is_nf_0dte = any(str(ct.get("expiry")) == today.isoformat() for ct in nf_contracts)
     nf_h, nf_od = _od_line("NIFTY", od_nf)
     sx_h, sx_od = _od_line("SENSEX", od_sx)
@@ -3582,6 +3605,7 @@ def _fmt_regime_and_notify(today: dt.date, od_nf: OpenDriveG3Engine, ifvg_nf: If
     sp_line = f"\n🇺🇸 S&P 500 prev night: {sp500_ret:+.2f}%" if sp500_ret is not None else ""
     msg = (
         f"{nf_h}\n  OD_G3:{nf_od} | IFVG:{_ifvg_st(ifvg_nf)} | 0DTE:{'YES' if is_nf_0dte else 'NO'}\n"
+        f"  PRE-MKT BIAS (5yr): {_premkt_bias(od_nf)}\n"
         f"{sx_h}\n  OD_G3:{sx_od} | IFVG:{_ifvg_st(ifvg_sx)}\n"
         f"{bn_h}\n  GAPFADE:{bn_gf} (thr {bn_thr:.2f}%) | OD_G3:{bn_od}"
         f"{sp_line}"
