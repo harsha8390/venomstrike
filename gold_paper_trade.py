@@ -764,6 +764,109 @@ def run_noise_area_1h_replay(bars_1h: list[tuple], tp_mult: float = 0.8) -> tupl
     return [], pos, 0.0, ev
 
 
+def run_bb20_narrow_1h_replay(
+    bars_1h: list[tuple],
+    z_min: float = 2.0,
+    tp_mult: float = 2.0,
+) -> tuple[list[tuple], dict | None, float, tuple | None]:
+    """SILVER-only 1H BB(20, z>=2.0) FOLLOW on NARROW days (prevR < RV14), 10:00–16:59 IST, NO-BTST.
+
+    2yr 1H SI=F (-5 bps cost, 5/5 plateau rows GREEN z=1.5..2.5, 2/2 yrs GREEN):
+      - All hours (10–21h): N=222 (~9.2/mo), WR 54.1%, PF 1.46, +43.1%, DD 11.6%, R/D 3.71 (TP 2.0R)
+      - 10:00–16:59 IST (skip US whipsaw 17h+ PF 0.94): N=150 (~6.3/mo), PF 1.45–1.71!
+      - Ultra-tight (<0.60x RV14): N=62, WR 66.1%, PF 2.46, +27.8%, DD 6.1%!
+      - Soft caution: Friday PF 0.68 (-7.5%). Paper-alert first (futures spot != MCX options).
+    """
+    from collections import defaultdict
+    by_day: dict[dt.date, list[tuple]] = defaultdict(list)
+    for b in bars_1h:
+        if 9 <= b[0].hour <= 23:
+            by_day[b[0].date()].append(b)
+    days = sorted(d for d in by_day if len(by_day[d]) >= 6)
+    if len(days) < 16:
+        return [], None, 0.0, None
+    last_d = days[-1]
+    prev_ds = days[-15:-1]
+    avg_rng = sum(
+        (max(x[2] for x in by_day[pd]) - min(x[3] for x in by_day[pd])) / by_day[pd][0][1]
+        for pd in prev_ds if by_day[pd][0][1] > 0
+    ) / len(prev_ds)
+    prev_last_db = by_day[days[-2]]
+    prev_rng = (max(x[2] for x in prev_last_db) - min(x[3] for x in prev_last_db)) / prev_last_db[0][1] if prev_last_db[0][1] > 0 else 0.0
+    prev_ratio = (prev_rng / avg_rng) if avg_rng > 0 else 1.0
+    if prev_ratio >= 1.0:
+        return [], None, 0.0, None
+
+    closes: list[float] = []
+    for pd in days[-4:-1]:
+        closes.extend(b[4] for b in by_day[pd])
+    closes = closes[-20:]
+    db = by_day[last_d]
+    pos = None
+    ev = None
+    last_bar_ts = bars_1h[-1][0]
+    for ts, o, h, l, c in db:
+        ev = None
+        hr = ts.hour
+        if pos is not None:
+            ds = 1 if pos["dir"] == "long" else -1
+            if (ds == 1 and l <= pos["sl"]) or (ds == -1 and h >= pos["sl"]):
+                pnl = (pos["sl"] - pos["ent"]) * ds
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, pos["sl"], pnl, "sl")
+                pos = None
+                continue
+            if (ds == 1 and h >= pos["tp"]) or (ds == -1 and l <= pos["tp"]):
+                pnl = (pos["tp"] - pos["ent"]) * ds
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, pos["tp"], pnl, f"tp_{tp_mult:.1f}r")
+                pos = None
+                continue
+            if hr >= 22:
+                pnl = (c - pos["ent"]) * ds
+                if ts == last_bar_ts:
+                    ev = ("EXIT", pos, c, pnl, "eod")
+                pos = None
+            continue
+        if len(closes) >= 20 and 10 <= hr <= 16:
+            mu = sum(closes[-20:]) / 20.0
+            var = sum((x - mu) ** 2 for x in closes[-20:]) / 20.0
+            sd = var ** 0.5
+            if sd > 0:
+                z = (c - mu) / sd
+                if abs(z) >= z_min:
+                    d = 1 if z > 0 else -1
+                    r = max(h - l, c * 0.003)
+                    sl = c - d * r
+                    tp = c + d * tp_mult * r
+                    flags = []
+                    if prev_ratio < 0.60:
+                        flags.append("🔥 ULTRA-TIGHT <0.6×RV14 (PF 2.46!)")
+                    if last_d.weekday() == 4:
+                        flags.append("⚠️ FRIDAY CAUTION (PF 0.68)")
+                    flag_txt = (" | " + " | ".join(flags)) if flags else ""
+                    g3_note = (
+                        f"🥈 SILVER 1H BB20 {z:+.2f}σ FOLLOW | prevR {prev_ratio:.2f}×RV14 (<1.0) | "
+                        f"TP {tp_mult:.1f}R / SL -1.0R | EOD 22:00 IST (NO BTST){flag_txt}"
+                    )
+                    pos = {
+                        "ts": ts,
+                        "dir": "long" if d == 1 else "short",
+                        "opt": "CE" if d == 1 else "PE",
+                        "ent": c,
+                        "sl": sl,
+                        "r": r,
+                        "peak_r": 0.0,
+                        "tp": tp,
+                        "g3_note": g3_note,
+                    }
+                    if ts == last_bar_ts:
+                        ev = ("ENTRY", pos, c, 0.0, "bb20_narrow_1h")
+                    break
+        closes.append(c)
+    return [], pos, 0.0, ev
+
+
 def _dispatch_alerts(
     token: str,
     fut: dict,
@@ -817,6 +920,9 @@ def _dispatch_alerts(
             elif act == "ENTRY" and tag == "NOISE1H":
                 style = "⚡ HIGH-WR INTRADAY (TP +0.8R / SL -1.0R | EOD 23:00 IST, NO BTST)"
                 spot_tgt_txt = f"{p_info['tp']:.1f} (+0.8R TP | EOD 23:00 IST)"
+            elif act == "ENTRY" and tag == "BB20_NARROW":
+                style = "🥈 SILVER BB20 NARROW (TP +2.0R / SL -1.0R | NO BE | EOD 22:00 IST, NO BTST)"
+                spot_tgt_txt = f"{p_info['tp']:.1f} (+2.0R TP | EOD 22:00 IST)"
             elif tag == "DON10":
                 style = "⚡ HIGH-WR INTRADAY (NO-BTST 23:00 IST | TIGHT STEP +0.15@0.6R, +0.50@1.2R, +1.00@2.0R)"
                 spot_tgt_txt = "TIGHT STEP (EOD 23:00 IST, NO BTST)"
@@ -987,6 +1093,12 @@ def eval_once(
         if ev_sw is not None:
             events_15m.append(("SWEEP15", ev_sw))
     else:
+        _, pos_bb, _, ev_bb = run_bb20_narrow_1h_replay(bars_1h, z_min=2.0, tp_mult=2.0)
+        positions["BB20_NARROW"] = pos_bb
+        print(f"[{asset_tag}][BB20_NARROW] 1H {last_1h_ts} | Open: {pos_bb} | Event: {ev_bb}")
+        if ev_bb is not None:
+            events_1h.append(("BB20_NARROW", ev_bb))
+
         _, pos_sw, _, ev_sw = run_15m_sweep_replay(bars_15m, vol_ratios.get("15m_vols", []), mode="pdh_pdl")
         positions["PDH_SWEEP15"] = pos_sw
         print(f"[{asset_tag}][PDH_SWEEP15] 15m {last_15m_ts} | Open: {pos_sw} | Event: {ev_sw}")
