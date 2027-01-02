@@ -782,23 +782,23 @@ def run_bb20_narrow_1h_replay(
     for b in bars_1h:
         if 9 <= b[0].hour <= 23:
             by_day[b[0].date()].append(b)
-    days = sorted(d for d in by_day if len(by_day[d]) >= 6)
-    if len(days) < 16:
+    last_d = max(by_day.keys())
+    prior_days = sorted(d for d in by_day if d < last_d and len(by_day[d]) >= 6)
+    if len(prior_days) < 15:
         return [], None, 0.0, None
-    last_d = days[-1]
-    prev_ds = days[-15:-1]
+    prev_ds = prior_days[-15:-1]
     avg_rng = sum(
         (max(x[2] for x in by_day[pd]) - min(x[3] for x in by_day[pd])) / by_day[pd][0][1]
         for pd in prev_ds if by_day[pd][0][1] > 0
     ) / len(prev_ds)
-    prev_last_db = by_day[days[-2]]
+    prev_last_db = by_day[prior_days[-1]]
     prev_rng = (max(x[2] for x in prev_last_db) - min(x[3] for x in prev_last_db)) / prev_last_db[0][1] if prev_last_db[0][1] > 0 else 0.0
     prev_ratio = (prev_rng / avg_rng) if avg_rng > 0 else 1.0
     if prev_ratio >= 1.0:
         return [], None, 0.0, None
 
     closes: list[float] = []
-    for pd in days[-4:-1]:
+    for pd in prior_days[-3:]:
         closes.extend(b[4] for b in by_day[pd])
     closes = closes[-20:]
     db = by_day[last_d]
