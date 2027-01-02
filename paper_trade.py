@@ -356,8 +356,8 @@ STRATEGY_EDGE = {
     "nifty_5m_bb30_follow_narrow": "📊 5yr Real-Opt (22-26, prevR<1.00×RV14, BB20 z>=3.0σ FOLLOW, ITM-1): N=421 (~7.8/mo) | WR 50.4% | PF 1.33 (+₹71.7k, DD ₹15.9k, R/D 4.51, MCL=4, 83.1% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "nifty_5m_imp3_follow": "📊 5yr Real-Opt (22-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=240 (~4.4/mo) | WR 52.1% | PF 1.28 (+₹55.6k, DD ₹19.8k, R/D 2.80, MCL=4, 73.9% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "sensex_5m_imp3_follow": "📊 Real-Opt (25-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=76 (~4.2/mo) | WR 53.9% | PF 1.53 (+₹33.3k, DD ₹8.5k, R/D 3.94, MCL=5, 52.2% kept w/o top 3, 3/3 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
-    "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=525 (~10.7/mo) | WR 33.7% | PF 1.41 (+₹97.7k, DD ₹22.5k, R/D 4.35!) — exit on 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
-    "sensex_3m_ema9_twap_narrow": "📊 Real-Opt (24-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=161 (~7.0/mo) | WR 37.9% | PF 1.54 (+₹39.7k, DD ₹9.3k, 3/3 green!) — [P2 MED], 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
+    "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, |c-EMA9|<0.15%, max 1/d, ITM-1): N=482 (~9.8/mo) | WR 33.6% | PF 1.49 (+₹102.5k; +0.5%/side slip PF 1.23 +₹54.1k!) — 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
+    "sensex_3m_ema9_twap_narrow": "📊 Real-Opt (24-26, 3m EMA9×TWAP cross, prevR<RV14, |c-EMA9|<0.15%, max 1/d, ITM-1): N=145 (~6.3/mo) | WR 38.6% | PF 1.66 (+₹42.5k; +0.5%/side slip PF 1.36 +₹26.7k!) — [P2 MED], 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
     "nifty_0dte_ifvg_g3_step3": "📊 5yr TRUE 0DTE Real-Opt (22-26, NIFTY expiry days ONLY, ATM, STEP3 +15@30/+35@60/+70@100, -30% SL, EOD): N=63 | WR 55.6% | PF 2.30 (+₹35.6k, DD ₹5.2k, Ret/DD 6.85, 5/5 green! 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 | 0% BTST).",
     "sensex_5m_ifvg_g3": "📊 Real-Opt (25-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=135 (~7.5/mo) | WR 51.1% | PF 1.46 (+₹38.4k, DD ₹8.6k, all yrs green! 65% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
@@ -3415,7 +3415,7 @@ class Ema9TwapNarrowEngine:
     """
 
     def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
-                 ema_len: int = 9, opt_sl_pct: float = 0.25):
+                 ema_len: int = 9, opt_sl_pct: float = 0.25, max_ema_dist_pct: float = 0.15):
         self.tag = tag
         self.step = step
         self.lot_size = lot_size
@@ -3423,6 +3423,7 @@ class Ema9TwapNarrowEngine:
         self.ema_len = ema_len
         self.k_ema = 2.0 / (ema_len + 1.0)
         self.opt_sl_pct = opt_sl_pct
+        self.max_ema_dist_pct = max_ema_dist_pct
         self.cur_day: Optional[dt.date] = None
         self.bars_today = 0
         self.ema: Optional[float] = None
@@ -3486,6 +3487,10 @@ class Ema9TwapNarrowEngine:
 
         opt = "CE" if (prev_diff <= 0 and diff > 0) else ("PE" if (prev_diff >= 0 and diff < 0) else None)
         if not opt:
+            return
+        ema_dist_pct = abs(c - self.ema) / c * 100.0 if c > 0 else 999.0
+        if self.max_ema_dist_pct is not None and ema_dist_pct >= self.max_ema_dist_pct:
+            print(f"[{self.tag}] skip extended entry {ts.isoformat()}: |c-EMA9|={ema_dist_pct:.3f}% >= {self.max_ema_dist_pct:.2f}%")
             return
         con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
         if not con:
