@@ -356,8 +356,8 @@ STRATEGY_EDGE = {
     "nifty_5m_bb30_follow_narrow": "📊 5yr Real-Opt (22-26, prevR<1.00×RV14, BB20 z>=3.0σ FOLLOW, ITM-1): N=421 (~7.8/mo) | WR 50.4% | PF 1.33 (+₹71.7k, DD ₹15.9k, R/D 4.51, MCL=4, 83.1% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "nifty_5m_imp3_follow": "📊 5yr Real-Opt (22-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=240 (~4.4/mo) | WR 52.1% | PF 1.28 (+₹55.6k, DD ₹19.8k, R/D 2.80, MCL=4, 73.9% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "sensex_5m_imp3_follow": "📊 Real-Opt (25-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=76 (~4.2/mo) | WR 53.9% | PF 1.53 (+₹33.3k, DD ₹8.5k, R/D 3.94, MCL=5, 52.2% kept w/o top 3, 3/3 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
-    "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=525 (~10.7/mo) | WR 32.2% | PF 1.32 (+₹67.6k, DD ₹24.2k, K3 49.2%; non-OR10 PF 1.52!) — exit on 3m EMA9 close breach / -25% SL / EOD 15:15 (0% BTST).",
-    "sensex_3m_ema9_twap_narrow": "📊 Real-Opt (24-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=161 (~7.0/mo) | WR 33.5% | PF 1.56 (+₹36.7k, DD ₹7.5k, R/D 4.88, 3/3 green!; non-OR10 PF 1.91) — [P2 MED] (K3 26.4%), 3m EMA9 close breach / -25% SL / EOD 15:15 (0% BTST).",
+    "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=525 (~10.7/mo) | WR 33.7% | PF 1.41 (+₹97.7k, DD ₹22.5k, R/D 4.35!) — exit on 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
+    "sensex_3m_ema9_twap_narrow": "📊 Real-Opt (24-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=161 (~7.0/mo) | WR 37.9% | PF 1.54 (+₹39.7k, DD ₹9.3k, 3/3 green!) — [P2 MED], 2 consec 3m EMA9 close breaches / -25% SL / EOD 15:15 (0% BTST).",
     "nifty_0dte_ifvg_g3_step3": "📊 5yr TRUE 0DTE Real-Opt (22-26, NIFTY expiry days ONLY, ATM, STEP3 +15@30/+35@60/+70@100, -30% SL, EOD): N=63 | WR 55.6% | PF 2.30 (+₹35.6k, DD ₹5.2k, Ret/DD 6.85, 5/5 green! 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 | 0% BTST).",
     "sensex_5m_ifvg_g3": "📊 Real-Opt (25-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=135 (~7.5/mo) | WR 51.1% | PF 1.46 (+₹38.4k, DD ₹8.6k, all yrs green! 65% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
@@ -3465,10 +3465,11 @@ class Ema9TwapNarrowEngine:
                     self._close(ts, c, f"opt_sl_{int(self.opt_sl_pct*100)}pct", token, q=(ltp, bid, 0.0))
                     return
             breach = (c < self.ema) if is_l else (c > self.ema)
+            p["breach_streak"] = (p.get("breach_streak", 0) + 1) if breach else 0
             hit_eod = ts.time() >= dt.time(15, 15)
-            if breach or hit_eod:
+            if p["breach_streak"] >= 2 or hit_eod:
                 if live:
-                    self._close(ts, c, "eod" if hit_eod else "ema9_breach", token)
+                    self._close(ts, c, "eod" if hit_eod else "ema9_2bar", token)
                 else:
                     self.pos = None
             return
@@ -3500,8 +3501,8 @@ class Ema9TwapNarrowEngine:
                    "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
                    "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "ema9_twap_narrow",
                    "lots": f"1 ({self.lot_size} qty)",
-                   "spot_sl": f"3m close breach EMA9 ({self.ema:.1f}) | -{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
-                   "spot_tp1": "Trail EMA9 (3m close breach) | EOD 15:15",
+                   "spot_sl": f"2 consec 3m closes breach EMA9 ({self.ema:.1f}) | -{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
+                   "spot_tp1": "Trail EMA9 (2 consec 3m closes) | EOD 15:15",
                    "g3_pass": True,
                    "wick_note": f"📈 3m EMA9×TWAP NARROW ({prev_rng_pct:.2f}% < RV14 {thr:.2f}%) | TWAP {twap:.1f} | max 1/d | 0% BTST"})
 
