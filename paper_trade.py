@@ -356,6 +356,8 @@ STRATEGY_EDGE = {
     "nifty_5m_bb30_follow_narrow": "📊 5yr Real-Opt (22-26, prevR<1.00×RV14, BB20 z>=3.0σ FOLLOW, ITM-1): N=421 (~7.8/mo) | WR 50.4% | PF 1.33 (+₹71.7k, DD ₹15.9k, R/D 4.51, MCL=4, 83.1% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "nifty_5m_imp3_follow": "📊 5yr Real-Opt (22-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=240 (~4.4/mo) | WR 52.1% | PF 1.28 (+₹55.6k, DD ₹19.8k, R/D 2.80, MCL=4, 73.9% kept w/o top 3, 4/5 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
     "sensex_5m_imp3_follow": "📊 Real-Opt (25-26, 3 same-color 5m bars >=0.40% FOLLOW, ALL regimes, ITM-1): N=76 (~4.2/mo) | WR 53.9% | PF 1.53 (+₹33.3k, DD ₹8.5k, R/D 3.94, MCL=5, 52.2% kept w/o top 3, 3/3 green!) — +20%/-15% opt SL, 45m/EOD (0% BTST).",
+    "nifty_3m_ema9_twap_narrow": "📊 5yr Real-Opt (22-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=525 (~10.7/mo) | WR 32.2% | PF 1.32 (+₹67.6k, DD ₹24.2k, K3 49.2%; non-OR10 PF 1.52!) — exit on 3m EMA9 close breach / -25% SL / EOD 15:15 (0% BTST).",
+    "sensex_3m_ema9_twap_narrow": "📊 Real-Opt (24-26, 3m EMA9×TWAP cross, prevR<RV14, max 1/d, ITM-1): N=161 (~7.0/mo) | WR 33.5% | PF 1.56 (+₹36.7k, DD ₹7.5k, R/D 4.88, 3/3 green!; non-OR10 PF 1.91) — [P2 MED] (K3 26.4%), 3m EMA9 close breach / -25% SL / EOD 15:15 (0% BTST).",
     "nifty_0dte_ifvg_g3_step3": "📊 5yr TRUE 0DTE Real-Opt (22-26, NIFTY expiry days ONLY, ATM, STEP3 +15@30/+35@60/+70@100, -30% SL, EOD): N=63 | WR 55.6% | PF 2.30 (+₹35.6k, DD ₹5.2k, Ret/DD 6.85, 5/5 green! 22:2.03 23:2.46 24:3.09 25:1.66 26:2.93 | 0% BTST).",
     "sensex_5m_ifvg_g3": "📊 Real-Opt (25-26, 5m IFVG gap>=0.05% + <12:30 + prevR<1.15%, ITM-1): N=135 (~7.5/mo) | WR 51.1% | PF 1.46 (+₹38.4k, DD ₹8.6k, all yrs green! 65% kept w/o top 3) — +20%/-15% opt SL, 60m exit (0% BTST).",
     "sensex_15m_orb_2bar": "📊 Edge (2yr): 61.4% hit +0.5R | WR 52.5% | PF 1.16 (2026 PF 1.44) — lock BE @ +0.6R.",
@@ -406,6 +408,7 @@ def _strategy_priority(strat: str) -> tuple[str, str]:
         "prevc_bounce_wide",
         "bb30_follow_narrow",
         "imp3_follow",
+        "nifty_3m_ema9_twap_narrow",
         "or10_g3",
         "nifty_1h_cpr_trail",
         "nifty_15m_nr7_orb",
@@ -3402,6 +3405,123 @@ class Imp3FollowEngine:
         self.pos = None
 
 
+class Ema9TwapNarrowEngine:
+    """3m EMA9 x TWAP cross on NARROW days (prevR < RV14), max 1/d, exit on 3m EMA9 close breach or -25% SL.
+
+    NOTE: Index spot has no genuine traded volume -> uses TWAP (equal-weighted intraday mean of (H+L+C)/3).
+    Verified 10/10 plateau (EMA 7/9/11, SL -20%/-25%/-30%) on real 1m ITM-1 options, 0% BTST:
+      - NIFTY  [P1 HIGH]: N=525, WR 32.2%, PF 1.32 (+₹67.6k, DD ₹24.2k, K3 49.2%; non-OR10 PF 1.52!)
+      - SENSEX [P2 MED] : N=161, WR 33.5%, PF 1.56 (+₹36.7k, DD ₹7.5k, R/D 4.88, 3/3 green; K3 26.4%)
+    """
+
+    def __init__(self, tag: str, step: int, lot_size: int, sym_prefix: str,
+                 ema_len: int = 9, opt_sl_pct: float = 0.25):
+        self.tag = tag
+        self.step = step
+        self.lot_size = lot_size
+        self.sym_prefix = sym_prefix
+        self.ema_len = ema_len
+        self.k_ema = 2.0 / (ema_len + 1.0)
+        self.opt_sl_pct = opt_sl_pct
+        self.cur_day: Optional[dt.date] = None
+        self.bars_today = 0
+        self.ema: Optional[float] = None
+        self.tp_sum = 0.0
+        self.prev_diff: Optional[float] = None
+        self.traded_today = False
+        self.pos: Optional[dict] = None
+
+    def step_3m(self, ts: dt.datetime, o: float, h: float, l: float, c: float,
+                prev_rng_pct: Optional[float], rv14: Optional[float],
+                live: bool, token: str, contracts: list[dict]) -> None:
+        d_cur = ts.date()
+        if self.cur_day != d_cur:
+            if self.pos is not None and live:
+                self._close(ts, c, "eod_roll", token)
+            self.cur_day = d_cur
+            self.bars_today = 0
+            self.ema = None
+            self.tp_sum = 0.0
+            self.prev_diff = None
+            self.traded_today = False
+            self.pos = None
+
+        self.tp_sum += (h + l + c) / 3.0
+        twap = self.tp_sum / (self.bars_today + 1)
+        self.ema = c if self.ema is None else (c * self.k_ema + self.ema * (1.0 - self.k_ema))
+        diff = self.ema - twap
+        idx = self.bars_today
+        self.bars_today += 1
+        prev_diff = self.prev_diff
+        self.prev_diff = diff
+
+        if self.pos is not None:
+            p = self.pos
+            is_l = p["dir"] == "long"
+            if live and p.get("entry_ask", 0.0) > 0:
+                ltp, bid, _ = fetch_quote(token, p["key"])
+                px = bid if bid > 0 else ltp
+                if px > 0 and px <= p["entry_ask"] * (1.0 - self.opt_sl_pct):
+                    self._close(ts, c, f"opt_sl_{int(self.opt_sl_pct*100)}pct", token, q=(ltp, bid, 0.0))
+                    return
+            breach = (c < self.ema) if is_l else (c > self.ema)
+            hit_eod = ts.time() >= dt.time(15, 15)
+            if breach or hit_eod:
+                if live:
+                    self._close(ts, c, "eod" if hit_eod else "ema9_breach", token)
+                else:
+                    self.pos = None
+            return
+
+        if not live or self.traded_today or idx < self.ema_len or prev_diff is None:
+            return
+        if not (dt.time(9, 25) <= ts.time() <= dt.time(14, 45)):
+            return
+        if prev_rng_pct is None:
+            return
+        thr = rv14 if (rv14 is not None and rv14 > 0) else 1.00
+        if prev_rng_pct >= thr:
+            return
+
+        opt = "CE" if (prev_diff <= 0 and diff > 0) else ("PE" if (prev_diff >= 0 and diff < 0) else None)
+        if not opt:
+            return
+        con = resolve_contract(contracts, d_cur, c, opt, step=self.step, strike_offset=-1, roll_0dte=True)
+        if not con:
+            return
+        ltp, bid, ask = fetch_quote(token, con["instrument_key"])
+        sym = f"{self.sym_prefix} {con['expiry']} {int(con['strike_price'])} {opt}"
+        self.pos = {"key": con["instrument_key"], "symbol": sym, "opt": opt,
+                    "dir": "long" if opt == "CE" else "short",
+                    "ent": c, "entry_ts": ts, "entry_ltp": ltp, "entry_ask": ask}
+        self.traded_today = True
+        sl_p = int(self.opt_sl_pct * 100)
+        log_trade({"strategy": self.tag, "side": opt, "symbol": sym,
+                   "instrument_key": con["instrument_key"], "action": "ENTRY", "timestamp": ts.isoformat(),
+                   "spot": c, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ask, "reason": "ema9_twap_narrow",
+                   "lots": f"1 ({self.lot_size} qty)",
+                   "spot_sl": f"3m close breach EMA9 ({self.ema:.1f}) | -{sl_p}% opt SL (~{ask*(1.0-self.opt_sl_pct):.1f})",
+                   "spot_tp1": "Trail EMA9 (3m close breach) | EOD 15:15",
+                   "g3_pass": True,
+                   "wick_note": f"📈 3m EMA9×TWAP NARROW ({prev_rng_pct:.2f}% < RV14 {thr:.2f}%) | TWAP {twap:.1f} | max 1/d | 0% BTST"})
+
+    def _close(self, ts: dt.datetime, spot: float, reason: str, token: str,
+               q: Optional[tuple[float, float, float]] = None) -> None:
+        p = self.pos
+        if not p:
+            return
+        ltp, bid, ask = q if q is not None else fetch_quote(token, p["key"])
+        ex_px = bid if bid > 0 else ltp
+        pnl_r = (ex_px - p["entry_ask"]) * self.lot_size if (ex_px > 0 and p["entry_ask"] > 0) else 0.0
+        pnl_l = (ltp - p["entry_ltp"]) * self.lot_size if (ltp > 0 and p["entry_ltp"] > 0) else 0.0
+        log_trade({"strategy": self.tag, "side": p["opt"], "symbol": p["symbol"],
+                   "instrument_key": p["key"], "action": "EXIT", "timestamp": ts.isoformat(),
+                   "spot": spot, "ltp": ltp, "bid": bid, "ask": ask, "fill_price": ex_px, "reason": reason,
+                   "g3_pass": True,
+                   "pnl_ltp": round(pnl_l, 2), "pnl_realistic": round(pnl_r, 2)})
+        self.pos = None
+
+
 def _fmt_regime_and_notify(today: dt.date, od_nf: OpenDriveG3Engine, ifvg_nf: IfvgG3Engine,
                            nf_contracts: list[dict], od_sx: OpenDriveG3Engine, ifvg_sx: IfvgG3Engine,
                            od_bn: OpenDriveG3Engine, gf_bn: GapUpDipCeEngine,
@@ -3566,6 +3686,10 @@ def main():
     bb_nifty = BbFollowNarrowEngine("nifty_5m_bb30_follow_narrow", step=50, lot_size=65, sym_prefix="NIFTY")
     imp_nifty = Imp3FollowEngine("nifty_5m_imp3_follow", step=50, lot_size=65, sym_prefix="NIFTY")
     imp_sensex = Imp3FollowEngine("sensex_5m_imp3_follow", step=100, lot_size=20, sym_prefix="SENSEX")
+    ema9_twap_nf = Ema9TwapNarrowEngine("nifty_3m_ema9_twap_narrow", step=50, lot_size=65, sym_prefix="NIFTY")
+    ema9_twap_sx = Ema9TwapNarrowEngine("sensex_3m_ema9_twap_narrow", step=100, lot_size=20, sym_prefix="SENSEX")
+    seen_nf_3m: set[dt.datetime] = set()
+    seen_sx_3m: set[dt.datetime] = set()
     _SP500_PREV_RET = _fetch_sp500_prev_ret()
     if _SP500_PREV_RET is not None:
         print(f"Pre-market S&P 500 (^GSPC) prev close return: {_SP500_PREV_RET:+.2f}%")
@@ -3727,6 +3851,15 @@ def main():
                     pb_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     bb_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
                     imp_nifty.step_5m(ts, o, h, l, c, live=True, token=token, contracts=contracts)
+            try:
+                _nf_base = od_nifty.hist_rng_pct[:-1]
+                _nf_rv14 = (sum(_nf_base) / len(_nf_base)) if len(_nf_base) >= 5 else None
+                for ts3, o3, h3, l3, c3 in fetch_3m_today(token, NIFTY_KEY):
+                    if ts3.date() == today and ts3 not in seen_nf_3m:
+                        seen_nf_3m.add(ts3)
+                        ema9_twap_nf.step_3m(ts3, o3, h3, l3, c3, od_nifty.prev_rng_pct, _nf_rv14, True, token, contracts)
+            except Exception as _e3:
+                print(f"[ema9_twap_nf] 3m poll error: {_e3}")
             sx_list = fetch_5m_candles(token, SENSEX_KEY, days_back=2)
             for ts, o, h, l, c in sx_list:
                 if ts.date() == today and ts not in seen_sx:
@@ -3744,6 +3877,15 @@ def main():
                     pm_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     pb_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
                     imp_sensex.step_5m(ts, o, h, l, c, live=True, token=token, contracts=sx_contracts)
+            try:
+                _sx_base = od_sensex.hist_rng_pct[:-1]
+                _sx_rv14 = (sum(_sx_base) / len(_sx_base)) if len(_sx_base) >= 5 else None
+                for ts3, o3, h3, l3, c3 in fetch_3m_today(token, SENSEX_KEY):
+                    if ts3.date() == today and ts3 not in seen_sx_3m:
+                        seen_sx_3m.add(ts3)
+                        ema9_twap_sx.step_3m(ts3, o3, h3, l3, c3, od_sensex.prev_rng_pct, _sx_rv14, True, token, sx_contracts)
+            except Exception as _e3s:
+                print(f"[ema9_twap_sx] 3m poll error: {_e3s}")
             fn_list = fetch_5m_candles(token, FINNIFTY_KEY, days_back=2)
             for ts, o, h, l, c in fn_list:
                 if ts.date() == today and ts not in seen_fn:
